@@ -102,6 +102,10 @@ void handleStatus() {
   gnss["poleToApps"] = config.poleToApps;
   gnss["age"] = g.diffAge;
   gnss["utc"] = g.utcTime;
+  {
+    uint64_t u = Gnss::utcMsAt(g.receivedAt);
+    gnss["local"] = u ? Gnss::formatLocal(u, false, true).substring(11, 19) + Gnss::formatLocal(u, false, true).substring(23) : "";
+  }
   gnss["rateHz"] = Gnss::receiverRateHz();
   if (s.valid && now - s.receivedAt < 5000) {
     gnss["hAcc"] = sqrtf(s.stdLat * s.stdLat + s.stdLon * s.stdLon);
@@ -374,7 +378,7 @@ void handleLog() {
   SysLog::recent(
       [](const SysLog::Entry &e, void *ctx) {
         uint64_t utc = Gnss::utcMsAt(e.ms);
-        String ts = utc ? Gnss::formatUtc(utc).substring(11, 19) : "+" + String(e.ms / 1000) + "s";
+        String ts = utc ? Gnss::formatLocal(utc).substring(11, 19) : "+" + String(e.ms / 1000) + "s";
         static_cast<JsonArray *>(ctx)->add(ts + "  " + e.text);
       },
       &lines);

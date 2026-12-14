@@ -79,6 +79,9 @@ bool utcValid();
 uint64_t utcMsAt(uint32_t ms);  // UTC in ms seit 1970 zum Zeitpunkt millis()==ms, 0 = unbekannt
 // "2026-12-11 08:15:02.200" bzw. kompakt "2026-12-11_081502"
 String formatUtc(uint64_t utcMs, bool compact = false);
+// Deutsche Zeit (MEZ/MESZ, Sommerzeit automatisch). compact: für Dateinamen,
+// withZone: hängt " MEZ" bzw. " MESZ" an
+String formatLocal(uint64_t utcMs, bool compact = false, bool withZone = false);
 
 // Optional: alle NMEA-Zeilen auf Serial ausgeben (Debug).
 void setEcho(bool on);

@@ -74,7 +74,7 @@ FsFile gReadFile;
 // ---------- Hilfsfunktionen ----------
 String timestamp(uint32_t ms) {
   uint64_t utc = Gnss::utcMsAt(ms);
-  if (utc) return Gnss::formatUtc(utc) + "Z";
+  if (utc) return Gnss::formatLocal(utc, false, true);
   char buf[24];
   snprintf(buf, sizeof(buf), "+%lu.%03lus", (unsigned long)(ms / 1000), (unsigned long)(ms % 1000));
   return String(buf);
@@ -82,7 +82,7 @@ String timestamp(uint32_t ms) {
 
 String timeTag() {  // für Dateinamen
   uint64_t utc = Gnss::utcMsAt(millis());
-  if (utc) return Gnss::formatUtc(utc, true);
+  if (utc) return Gnss::formatLocal(utc, true);
   char buf[24];
   snprintf(buf, sizeof(buf), "ohneZeit_%lu", (unsigned long)(millis() / 1000));
   return String(buf);
@@ -161,7 +161,7 @@ bool openParts() {
     gTrack.close();
     ok &= gTrack.open(path);
     const char *header =
-        "utc,lat,lon,utm_e,utm_n,h_ell,h_msl,h_nhn,h_ell_ground,h_msl_ground,h_nhn_ground,pole_offset,height_to_apps,"
+        "utc,local,lat,lon,utm_e,utm_n,h_ell,h_msl,h_nhn,h_ell_ground,h_msl_ground,h_nhn_ground,pole_offset,height_to_apps,"
         "height_system,nhn_source,mode,fix,fix_text,sats,hdop,std_lat,std_lon,std_alt,diff_age\n";
     gTrack.write(header, strlen(header));
   }
@@ -240,8 +240,8 @@ void onEpoch() {
     snprintf(nhn, sizeof(nhn), "%.3f", h.hNhn);
     snprintf(nhnG, sizeof(nhnG), "%.3f", h.hNhn - off);
   }
-  int n = snprintf(row, sizeof(row), "%s,%.9f,%.9f,%.3f,%.3f,%.3f,%.3f,%s,%.3f,%.3f,%s,%.3f,%.3f,%s,%s,%s,%u,%s,%u,%.2f,",
-                   utc ? Gnss::formatUtc(utc).c_str() : "", g.latitude, g.longitude, h.utmE, h.utmN, hEll,
+  int n = snprintf(row, sizeof(row), "%s,%s,%.9f,%.9f,%.3f,%.3f,%.3f,%.3f,%s,%.3f,%.3f,%s,%.3f,%.3f,%s,%s,%s,%u,%s,%u,%.2f,",
+                   utc ? Gnss::formatUtc(utc).c_str() : "", utc ? Gnss::formatLocal(utc).c_str() : "", g.latitude, g.longitude, h.utmE, h.utmN, hEll,
                    (double)g.altitude, nhn, hEll - off, (double)g.altitude - off, nhnG, off, h.hOut, h.code.c_str(),
                    h.sourceCode.c_str(), h.rtkMode ? "rtk" : "gnss",
                    g.fixQuality, Gnss::fixQualityText(g.fixQuality), g.satellites, g.hdop);

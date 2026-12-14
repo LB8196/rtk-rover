@@ -16,7 +16,7 @@
 </section>
 
 <section id="gnss" class="view">
-<div class="panel"><h2>Satelliten und Signalqualität</h2><small>Mittleres C/N₀ der empfangenen Signale je System.</small><div id="bars"><p class="sub" style="margin-top:10px">Noch keine Satellitendaten.</p></div><div class="row"><span>HDOP</span><span id="hdop">–</span></div><div class="row"><span>UTC</span><span id="utc">–</span></div></div>
+<div class="panel"><h2>Satelliten und Signalqualität</h2><small>Mittleres C/N₀ der empfangenen Signale je System.</small><div id="bars"><p class="sub" style="margin-top:10px">Noch keine Satellitendaten.</p></div><div class="row"><span>HDOP</span><span id="hdop">–</span></div><div class="row"><span>Uhrzeit</span><span id="utc">–</span></div></div>
 <div class="panel"><h2>GNSS-Konfiguration</h2><label class="label" for="gnssRateHz">Positionsrate</label><select id="gnssRateHz"><option value="1">1 Hz · Punktaufnahme</option><option value="2">2 Hz</option><option value="5">5 Hz · Abstecken (Standard)</option><option value="10">10 Hz</option><option value="20">20 Hz</option></select><label class="label" for="gnssBaud">UART-Baudrate</label><select id="gnssBaud"><option>115200</option><option>460800</option><option>921600</option></select><small>Die Baudrate muss zur Einstellung des LG290P passen (Werkseinstellung 460800).</small><div class="actions"><button class="primary" data-save="gnss">Übernehmen und neu starten</button></div></div>
 <div class="panel"><h2>NMEA-Diagnose</h2><div class="mono" id="nmea">–</div><small id="nmeaStats"></small></div>
 </section>
@@ -97,7 +97,7 @@ function render(s){
  $('provider').textContent=n.enabled?n.host.replace(/^www\./,'')+' · '+n.mount:'';
  const a=s.apps,parts=[];if(a.ble)parts.push('BLE · '+a.ble);if(a.tcp)parts.push('TCP · '+a.tcp);setStatus('appStatus',parts.length?parts.join(', '):'keine verbunden',parts.length?'':'warn');
  $('tcpAddr').textContent=w.connected?w.ip+' : '+a.tcpPort:'–';
- $('hdop').textContent=g.receiving?de(g.hdop,2):'–';$('utc').textContent=g.utc?g.utc.replace(/^(\d\d)(\d\d)(\d\d)/,'$1:$2:$3'):'–';
+ $('hdop').textContent=g.receiving?de(g.hdop,2):'–';$('utc').textContent=g.local||(g.utc?g.utc.replace(/^(\d\d)(\d\d)(\d\d)/,'$1:$2:$3')+' UTC':'–');
  if(g.systems&&g.systems.length)$('bars').innerHTML=g.systems.map(x=>`<div class="satrow"><span>${x.name}</span><div class="track"><i style="width:${Math.min(100,x.cn0/55*100)}%"></i></div><span>${de(x.cn0,0)} dB-Hz · ${x.inView}</span></div>`).join('');
  $('nmea').textContent=g.gga?g.gga.trim():'–';$('nmeaStats').textContent=g.sentences+' gültige Sätze, '+g.checksumErrors+' Prüfsummenfehler';
  $('sysName').textContent=s.system.name;

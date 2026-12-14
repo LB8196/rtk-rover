@@ -525,6 +525,27 @@ uint64_t utcMsAt(uint32_t ms) {
   return atFix + (int32_t)(ms - gGga.receivedAt);
 }
 
+String formatLocal(uint64_t utcMs, bool compact, bool withZone) {
+  if (utcMs == 0) return String();
+  static bool tzSet = false;
+  if (!tzSet) {  // Mitteleuropa: MEZ, Sommerzeit letzter So im März 2 Uhr bis letzter So im Oktober 3 Uhr
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    tzSet = true;
+  }
+  time_t s = (time_t)(utcMs / 1000);
+  struct tm tm;
+  localtime_r(&s, &tm);
+  char buf[64];
+  if (compact)
+    strftime(buf, sizeof(buf), "%Y-%m-%d_%H%M%S", &tm);
+  else
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%03u%s", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+             tm.tm_hour, tm.tm_min, tm.tm_sec, (unsigned)(utcMs % 1000),
+             withZone ? (tm.tm_isdst > 0 ? " MESZ" : " MEZ") : "");
+  return String(buf);
+}
+
 String formatUtc(uint64_t utcMs, bool compact) {
   if (utcMs == 0) return String();
   time_t s = (time_t)(utcMs / 1000);
