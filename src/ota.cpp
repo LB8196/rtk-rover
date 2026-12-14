@@ -93,7 +93,7 @@ bool internetReady(String &err) {
   return true;
 }
 
-void checkTask(void *) {
+void doCheck() {
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;
@@ -157,11 +157,9 @@ void checkTask(void *) {
     Info i = info();
     LOGF("[Update] installiert %s, auf GitHub %s (%lu Bytes)", FW_VERSION, i.latest.c_str(), (unsigned long)i.size);
   }
-  gBusy = false;
-  vTaskDelete(nullptr);
 }
 
-void installTask(void *) {
+void doInstall() {
   Info i = info();
   String err;
   NetworkClientSecure client;
@@ -223,6 +221,19 @@ void installTask(void *) {
     LOGF("[Update] %s installiert, Neustart", i.latest.c_str());
     gRestartAt = millis() + 3000;
   }
+}
+
+// Wichtig: Die Arbeit läuft in einer eigenen Funktion, damit HTTP-/TLS-Objekte beim
+// Verlassen wieder freigegeben werden. vTaskDelete() kehrt nicht zurück, lokale Objekte
+// direkt in der Task-Funktion würden nie zerstört (Speicherleck ~40 KB je Vorgang).
+void checkTask(void *) {
+  doCheck();
+  gBusy = false;
+  vTaskDelete(nullptr);
+}
+
+void installTask(void *) {
+  doInstall();
   gBusy = false;
   vTaskDelete(nullptr);
 }
