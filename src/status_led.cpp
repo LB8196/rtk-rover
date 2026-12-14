@@ -1,4 +1,4 @@
-﻿#include "status_led.h"
+#include "status_led.h"
 
 #include <Arduino.h>
 
@@ -39,10 +39,15 @@ void set(int pin, bool on) { digitalWrite(pin, on ? HIGH : LOW); }
 }  // namespace
 
 void begin() {
-  for (int pin : {PIN_LED_PWR, PIN_LED_FIX, PIN_LED_RTK, PIN_LED_SD}) {
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, pin == PIN_LED_PWR ? HIGH : LOW);  // PWR sofort an
+  for (int pin : {PIN_LED_PWR, PIN_LED_FIX, PIN_LED_RTK, PIN_LED_SD}) pinMode(pin, OUTPUT);
+  // Lampentest beim Start: alle vier LEDs blinken 3× gleichzeitig, damit eine defekte LED auffällt
+  for (int i = 0; i < 3; i++) {
+    for (int pin : {PIN_LED_PWR, PIN_LED_FIX, PIN_LED_RTK, PIN_LED_SD}) digitalWrite(pin, HIGH);
+    delay(250);
+    for (int pin : {PIN_LED_PWR, PIN_LED_FIX, PIN_LED_RTK, PIN_LED_SD}) digitalWrite(pin, LOW);
+    delay(250);
   }
+  digitalWrite(PIN_LED_PWR, HIGH);  // PWR an, die übrigen setzt loop()
 }
 
 bool alarm() { return alarmActive; }
