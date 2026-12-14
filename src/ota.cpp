@@ -5,6 +5,7 @@
 #include <NetworkClientSecure.h>
 #include <Update.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <SHA2Builder.h>
 
@@ -58,6 +59,28 @@ int compareVersions(String a, String b) {
   return 0;
 }
 
+// Ursache eines Verbindungsfehlers für das Protokoll: TLS-Fehler und freier interner Speicher
+String netDetail(NetworkClientSecure &client) {
+  char buf[96] = "";
+  int e = client.lastError(buf, sizeof(buf));
+  String d = "TLS " + String(e);
+  if (buf[0]) d += " " + String(buf);
+  d += ", RAM frei " + String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + " KB, groesster Block " +
+       String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024) + " KB";
+  return d;
+}
+
+// GET mit einem zweiten Versuch (Hotspot/DNS hakt gelegentlich)
+int getWithRetry(HTTPClient &http, NetworkClientSecure &client) {
+  int code = http.GET();
+  if (code < 0) {
+    LOGF("[Update] Verbindung fehlgeschlagen (%s), neuer Versuch", netDetail(client).c_str());
+    delay(1500);
+    code = http.GET();
+  }
+  return code;
+}
+
 bool internetReady(String &err) {
   if (WifiManager::offline()) {
     err = "Nur in Schalterstellung I (RTK) möglich, dann hat der Rover Internet.";
@@ -81,11 +104,11 @@ void checkTask(void *) {
     err = "Verbindung zu GitHub fehlgeschlagen.";
   } else {
     http.addHeader("Accept", "application/vnd.github+json");
-    int code = http.GET();
+    int code = getWithRetry(http, client);
     if (code == 404) {
       err = "Auf GitHub gibt es noch keine Version.";
     } else if (code != 200) {
-      err = code < 0 ? "GitHub nicht erreichbar (" + HTTPClient::errorToString(code) + ")."
+      err = code < 0 ? "GitHub nicht erreichbar (" + HTTPClient::errorToString(code) + "; " + netDetail(client) + ")."
                      : "GitHub antwortet mit Fehler " + String(code) + ".";
     } else {
       String body = http.getString();
@@ -152,10 +175,10 @@ void installTask(void *) {
   if (!http.begin(client, i.url)) {
     err = "Download konnte nicht gestartet werden.";
   } else {
-    int code = http.GET();
+    int code = getWithRetry(http, client);
     int len = http.getSize();
     if (code != 200) {
-      err = "Download fehlgeschlagen (" + (code < 0 ? HTTPClient::errorToString(code) : String(code)) + ").";
+      err = "Download fehlgeschlagen (" + (code < 0 ? HTTPClient::errorToString(code) + "; " + netDetail(client) : String(code)) + ").";
     } else if (len <= 0) {
       err = "Downloadgröße unbekannt.";
     } else if (!Update.begin(len)) {
