@@ -290,6 +290,26 @@ void stopRecording() {
 }
 
 bool recording() { return gStatus.recording; }
+
+String fileTimeTag() { return timeTag(); }
+
+bool makeDir(const String &relDir) {
+  if (!gMounted) return false;
+  String path = String(ROOT) + "/" + relDir;
+  return sd.exists(path.c_str()) || sd.mkdir(path.c_str());
+}
+
+bool appendText(const String &relPath, const String &text) {
+  if (!gMounted) return false;
+  String path = String(ROOT) + "/" + relPath;
+  FsFile f;
+  if (!f.open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND)) return false;
+  size_t n = f.write(reinterpret_cast<const uint8_t *>(text.c_str()), text.length());
+  bool ok = n == text.length() && f.sync();
+  f.close();
+  gStatus.bytesWritten += n;
+  return ok;
+}
 bool fault() { return gFault; }
 bool mounted() { return gMounted; }
 

@@ -14,6 +14,7 @@
 #include "position_out.h"
 #include "rtcm_stats.h"
 #include "sd_logger.h"
+#include "survey.h"
 #include "version.h"
 #include "wifi_manager.h"
 
@@ -365,7 +366,8 @@ void handleSdDownload() {
 }
 
 void handleSdDelete() {
-  bool ok = SdLogger::deleteSession(server.arg("session"));
+  bool ok = !(Survey::active() && server.arg("session") == Survey::folder()) &&
+            SdLogger::deleteSession(server.arg("session"));
   JsonDocument out;
   out["ok"] = ok;
   if (!ok) out["error"] = "Loeschen nicht moeglich (laufende Aufzeichnung?)";
@@ -413,6 +415,44 @@ void handleOtaAction(bool install) {
   sendJson(out);
 }
 
+void handleSurvey() {
+  JsonDocument doc;
+  doc["active"] = Survey::active();
+  doc["measuring"] = Survey::measuring();
+  doc["folder"] = Survey::folder();
+  doc["error"] = Survey::lastError();
+  JsonArray pts = doc["points"].to<JsonArray>();
+  const auto &all = Survey::points();
+  size_t from = all.size() > 100 ? all.size() - 100 : 0;  // die letzten 100 anzeigen
+  for (size_t i = all.size(); i-- > from;) {
+    const Survey::Point &p = all[i];
+    JsonObject o = pts.add<JsonObject>();
+    o["nr"] = p.nr;
+    o["code"] = p.code;
+    o["time"] = p.time;
+    o["e"] = serialized(String(p.east, 3));
+    o["n"] = serialized(String(p.north, 3));
+    if (!isnan(p.hNhn)) o["hNhn"] = serialized(String(p.hNhn, 3));
+    o["hEll"] = serialized(String(p.hEll, 3));
+    o["fix"] = p.fix;
+    o["epochs"] = p.epochs;
+    o["sdPos"] = serialized(String(p.sdPos * 100, 1));
+    o["sdH"] = serialized(String(p.sdH * 100, 1));
+  }
+  doc["count"] = all.size();
+  sendJson(doc);
+}
+
+void handleSurveyAction(int action) {
+  JsonDocument in, out;
+  deserializeJson(in, server.arg("plain"));
+  String err;
+  bool ok = action == 0 ? Survey::start(err) : action == 1 ? Survey::stop(err) : Survey::measure(in["code"] | "", err);
+  out["ok"] = ok;
+  if (!ok) out["error"] = err;
+  sendJson(out);
+}
+
 void handleRestart() {
   JsonDocument out;
   out["ok"] = true;
@@ -449,6 +489,10 @@ void begin() {
   server.on("/api/sd/delete", HTTP_POST, handleSdDelete);
   server.on("/api/log", HTTP_GET, handleLog);
   server.on("/api/ota", HTTP_GET, handleOta);
+  server.on("/api/survey", HTTP_GET, handleSurvey);
+  server.on("/api/survey/start", HTTP_POST, [] { handleSurveyAction(0); });
+  server.on("/api/survey/stop", HTTP_POST, [] { handleSurveyAction(1); });
+  server.on("/api/survey/point", HTTP_POST, [] { handleSurveyAction(2); });
   server.on("/api/ota/check", HTTP_POST, [] { handleOtaAction(false); });
   server.on("/api/ota/install", HTTP_POST, [] { handleOtaAction(true); });
   server.onNotFound(handleNotFound);

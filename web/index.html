@@ -48,6 +48,10 @@
 <label class="label" for="logTrackIntervalMs">Track-Intervall</label><select id="logTrackIntervalMs"><option value="0">Jede Position (Ausgaberate)</option><option value="1000">1 pro Sekunde</option><option value="5000">Alle 5 Sekunden</option></select>
 <label class="check"><input type="checkbox" id="logAutoStart"> Aufzeichnung beim Einschalten automatisch starten</label>
 <div class="actions"><button class="primary" id="record">Aufzeichnung starten</button></div><p class="hint" id="sdError"></p></div>
+<div class="panel"><h2>Erhebung</h2><div class="row"><span>Erhebung</span><span class="status" id="svState">–</span></div><div class="row"><span>Aktuelle Lösung</span><span class="status" id="svFix">–</span></div>
+<label class="label" for="svCode">Code / Bemerkung (optional)</label><input id="svCode" maxlength="40" placeholder="z. B. Grenzstein">
+<div class="actions"><button class="secondary" id="svToggle">Erhebung starten</button><button class="primary" id="svPoint" disabled>Punkt erheben</button></div><p class="hint" id="svError"></p>
+<div id="svPoints"></div><small>Jeder Punkt ist der Mittelwert über 1 Sekunde und wird sofort in punkte.csv auf der SD-Karte gespeichert. Höhen gelten für den Boden (Stab abgezogen).</small></div>
 <div class="panel"><h2>Aufzeichnungen</h2><div id="files"><p class="sub">Keine Dateien.</p></div><small>Downloads am besten nicht während einer laufenden Messung: Große Dateien belasten den Rover kurz.</small></div>
 </section>
 <footer class="foot">RTK-Rover · Vermessung und Absteckung<br><span id="message" role="status" aria-live="polite"></span></footer></main>
@@ -66,6 +70,7 @@ async function poll(){
  catch(e){if(++failures>2){$('offline').hidden=false;$('link').textContent='OFFLINE';$('link').className='badge off'}}
  setTimeout(poll,1000)}
 function render(s){
+ if(s.gnss){const q=s.gnss.fix;setStatus('svFix',(s.gnss.fixText||'–')+(q?' · '+s.gnss.sats+' Sat.':''),q==4?'':q==5?'warn':'off')}
  const g=s.gnss,f=FIX[g.fix]||['?','',''];
  $('title').textContent=s.system.name;
  $('fix').textContent=g.receiving?f[0]:'KEINE DATEN';$('fixNote').textContent=g.receiving?f[1]:'Keine NMEA-Daten vom LG290P';
@@ -142,11 +147,22 @@ async function loadSd(first){try{const d=await (await fetch('/api/sd',{cache:'no
  if(first){$('logTrack').checked=d.logTrack;$('logNmea').checked=d.logNmea;$('logTrackIntervalMs').value=d.logTrackIntervalMs;$('logAutoStart').checked=d.logAutoStart}
  const groups={};d.files.forEach(f=>(groups[f.session]=groups[f.session]||[]).push(f));
  const names=Object.keys(groups).sort().reverse();
- $('files').innerHTML=names.length?names.map(sess=>`<div style="margin:10px 0 4px"><b>${sess?esc(sess):'Allgemein'}</b>${sess&&!(d.recording&&sess===d.session)?` <button class="secondary" style="min-height:0;padding:3px 9px;font-size:11px;float:right" data-del="${esc(sess)}">Löschen</button>`:''}</div>`+groups[sess].map(f=>{const p=(sess?sess+'/':'')+f.name;return `<div class="row"><a style="color:var(--green)" href="/api/sd/download?path=${encodeURIComponent(p)}" download>${esc(f.name)}</a><span>${fmtSize(f.size)}</span></div>`}).join('')).join(''):'<p class="sub">Keine Dateien.</p>';
+ $('files').innerHTML=names.length?names.map(sess=>`<div style="margin:10px 0 4px"><b>${sess?esc(sess):'Allgemein'}</b>${sess&&!(d.recording&&sess===d.session)&&sess!==svFolder?` <button class="secondary" style="min-height:0;padding:3px 9px;font-size:11px;float:right" data-del="${esc(sess)}">Löschen</button>`:''}</div>`+groups[sess].map(f=>{const p=(sess?sess+'/':'')+f.name;return `<div class="row"><a style="color:var(--green)" href="/api/sd/download?path=${encodeURIComponent(p)}" download>${esc(f.name)}</a><span>${fmtSize(f.size)}</span></div>`}).join('')).join(''):'<p class="sub">Keine Dateien.</p>';
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Aufzeichnung „'+b.dataset.del+'“ endgültig löschen?'))return;const r=await (await fetch('/api/sd/delete?session='+encodeURIComponent(b.dataset.del),{method:'POST'})).json();msg(r.ok?'Gelöscht.':r.error);loadSd()});
 }catch(e){}}
 ['logTrack','logNmea','logTrackIntervalMs','logAutoStart'].forEach(k=>$(k).onchange=()=>fetch('/api/sd/options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sdOpts())}));
 $('record').onclick=async()=>{try{const r=await (await fetch(sdRecording?'/api/sd/stop':'/api/sd/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sdOpts())})).json();msg(r.ok?(sdRecording?'Aufzeichnung beendet.':'Aufzeichnung gestartet.'):'Fehler: '+r.error)}catch(e){msg('Fehler beim Umschalten.')}loadSd()};
+let svActive=false,svFolder='',svTimer=0;const co=x=>Number(x).toLocaleString('de-DE',{minimumFractionDigits:3,maximumFractionDigits:3,useGrouping:false});const fixTxt={4:'RTK FIX',5:'RTK FLOAT',2:'DGNSS',1:'GNSS',0:'keine'};
+async function loadSurvey(){try{const d=await (await fetch('/api/survey',{cache:'no-store'})).json();svActive=d.active;svFolder=d.active?d.folder:'';
+ setStatus('svState',d.active?'● läuft · '+d.folder+' · '+d.count+' Punkte':d.folder?'beendet · '+d.folder+' · '+d.count+' Punkte':'keine',d.active?'':'warn');
+ $('svToggle').textContent=d.active?'Erhebung beenden':'Erhebung starten';$('svPoint').disabled=!d.active||d.measuring;$('svPoint').textContent=d.measuring?'Messe …':'Punkt erheben';
+ $('svError').textContent=d.error||'';
+ $('svPoints').innerHTML=d.points.length?'<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;margin:8px 0"><tr style="color:var(--muted);text-align:left"><th>Nr</th><th>Code</th><th>Ost</th><th>Nord</th><th>Höhe</th><th>Lösung</th><th>±cm</th></tr>'+d.points.map(p=>`<tr style="border-top:1px solid #2a3a30"><td>${p.nr}</td><td>${esc(p.code)}</td><td>${co(p.e)}</td><td>${co(p.n)}</td><td>${p.hNhn!==undefined?de(p.hNhn,3):de(p.hEll,3)+' ell.'}</td><td style="color:${p.fix==4?'var(--green)':'var(--amber)'}">${fixTxt[p.fix]||p.fix}</td><td>${de(p.sdPos,1)}</td></tr>`).join('')+'</table></div>':'';
+ clearTimeout(svTimer);if(d.measuring)svTimer=setTimeout(loadSurvey,400);
+}catch(e){}}
+async function svPost(path,body){const r=await (await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})})).json();if(!r.ok)msg('Fehler: '+r.error);return r}
+$('svToggle').onclick=async()=>{try{if(svActive&&!confirm('Erhebung beenden?'))return;const r=await svPost(svActive?'/api/survey/stop':'/api/survey/start');if(r.ok)msg(svActive?'Erhebung beendet.':'Erhebung gestartet.')}catch(e){msg('Fehler beim Umschalten.')}await loadSurvey();loadSd()};
+$('svPoint').onclick=async()=>{try{$('svPoint').disabled=true;const r=await svPost('/api/survey/point',{code:$('svCode').value});if(r.ok){$('svCode').value='';setTimeout(loadSurvey,1300)}else loadSurvey()}catch(e){msg('Fehler beim Messen.');loadSurvey()}};
 let fwTimer=0;const mb=b=>de(b/1048576,2)+' MB';
 async function loadOta(){try{const o=await (await fetch('/api/ota',{cache:'no-store'})).json();
  $('fwCur').textContent=o.current+(o.pendingVerify?' (neu, wird geprüft)':'');
@@ -167,7 +183,7 @@ $('fwCheck').onclick=()=>otaAction('check');
 $('fwInstall').onclick=()=>{if(confirm('Update installieren? Der Rover lädt die neue Firmware (ca. 1 Minute) und startet danach neu. Eine laufende Aufzeichnung wird beendet.'))otaAction('install')};
 async function loadLog(){try{const j=await (await fetch('/api/log',{cache:'no-store'})).json();$('logs').textContent=j.lines.slice().reverse().join('\n')||'–'}catch(e){}}
 setInterval(()=>{const v=document.querySelector('.view.active').id;if(v==='sd')loadSd();if(v==='sys')loadLog()},3000);
-document.querySelector('[data-tab=sd]').addEventListener('click',()=>loadSd());document.querySelector('[data-tab=sys]').addEventListener('click',()=>{loadLog();loadOta()});
+document.querySelector('[data-tab=sd]').addEventListener('click',()=>{loadSurvey().then(()=>loadSd())});document.querySelector('[data-tab=sys]').addEventListener('click',()=>{loadLog();loadOta()});
 const poleSum=()=>$('poleSum').textContent=de((Number($('poleHeightM').value)||0)+(Number($('antennaOffsetM').value)||0),3)+' m';['poleHeightM','antennaOffsetM'].forEach(k=>$(k).oninput=poleSum);
 (async()=>{await loadConfig();poleSum()})();loadSd(true);poll();
 </script></body></html>

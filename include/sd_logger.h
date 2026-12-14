@@ -46,6 +46,12 @@ bool recording();  // läuft gerade eine Aufzeichnung
 bool fault();      // Aufzeichnung abgebrochen (Karte weg) oder Schreibfehler, bis Neustart der Aufzeichnung
 bool mounted();    // Karte eingelegt und lesbar
 
+// Für die Erhebung: Ordner unter RTK/ anlegen und Text an eine Datei anhängen
+// (öffnen, schreiben, synchronisieren, schließen – so geht bei Stromausfall nichts verloren).
+String fileTimeTag();  // Zeitstempel für Ordner-/Dateinamen (deutsche Zeit)
+bool makeDir(const String &relDir);
+bool appendText(const String &relPath, const String &text);
+
 // Dateiliste für die Weboberfläche: fn wird für jede Datei unter RTK/ aufgerufen.
 void listFiles(void (*fn)(const char *session, const char *name, uint64_t size, void *ctx), void *ctx);
 

@@ -81,6 +81,29 @@ def sd_status():
             "logTrack": config["logTrack"], "logNmea": config["logNmea"],
             "logTrackIntervalMs": config["logTrackIntervalMs"], "logAutoStart": config["logAutoStart"],
             "files": files if sim["sdcard"] else []}
+survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": ""}
+
+
+def survey_status():
+    if survey["measure_t"] and time.time() - survey["measure_t"] >= 1:
+        survey["measure_t"] = 0
+        scen = sim["scenario"]
+        if scen == "none" or not sim["receiver"]:
+            survey["error"] = "Keine Position während der Messung, Punkt nicht gespeichert."
+        else:
+            import random
+            n = len(survey["points"]) + 1
+            fix = {"fix": 4, "float": 5, "single": 1}[scen]
+            spread = {4: 0.008, 5: 0.15, 1: 1.5}[fix]
+            survey["points"].append({"nr": n, "code": survey["code"], "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                     "e": 513201.920 + random.uniform(-20, 20), "n": 5402837.608 + random.uniform(-20, 20),
+                                     "hNhn": 243.0 + random.uniform(-1, 1), "hEll": 291.1, "fix": fix, "epochs": 5,
+                                     "sdPos": spread * 100 * random.uniform(.3, 1), "sdH": spread * 150})
+            survey["error"] = ""
+    return {"active": survey["active"], "measuring": bool(survey["measure_t"]), "folder": survey["folder"],
+            "error": survey["error"], "count": len(survey["points"]), "points": list(reversed(survey["points"]))}
+
+
 counters = {"rtcm": 0, "sentences": 0, "last": time.time()}
 BASE = (48.778400, 9.179700, 245.12, 48.10)  # Beispielpunkt Stuttgart: Breite, Länge, Höhe über Geoid, Undulation
 
@@ -265,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(sd_status())
         elif path == "/api/ota":
             self.json(self.ota_status())
+        elif path == "/api/survey":
+            self.json(survey_status())
         elif path == "/api/log":
             self.json({"lines": logs})
         elif path == "/api/sd/download":
@@ -328,6 +353,25 @@ class Handler(BaseHTTPRequestHandler):
             sess = parse_qs(url.query).get("session", [""])[0]
             sd["files"] = [f for f in sd["files"] if f["session"] != sess]
             log(f"[SD] Aufzeichnung geloescht: {sess}")
+            self.json({"ok": True})
+        elif url.path == "/api/survey/start":
+            if survey["active"]:
+                return self.json({"ok": False, "error": "Es läuft bereits eine Erhebung."})
+            if not sim["sdcard"]:
+                return self.json({"ok": False, "error": "Keine SD-Karte."})
+            survey.update(active=True, folder="Erhebung_" + time.strftime("%Y-%m-%d_%H%M%S"), points=[], error="")
+            sd["files"].append({"session": survey["folder"], "name": "punkte.csv", "size": 180})
+            self.json({"ok": True})
+        elif url.path == "/api/survey/stop":
+            survey_status()
+            if survey["measure_t"]:
+                return self.json({"ok": False, "error": "Bitte warten, Punkt wird gerade gemessen."})
+            survey["active"] = False
+            self.json({"ok": True})
+        elif url.path == "/api/survey/point":
+            if not survey["active"]:
+                return self.json({"ok": False, "error": "Erst eine Erhebung starten."})
+            survey.update(measure_t=time.time(), code=(json.loads(body or "{}").get("code") or "")[:40], error="")
             self.json({"ok": True})
         elif url.path == "/api/ota/check":
             ota.update(state="checking", t=time.time())

@@ -21,6 +21,7 @@
 #include "rtcm_stats.h"
 #include "sd_logger.h"
 #include "status_led.h"
+#include "survey.h"
 #include "syslog.h"
 #include "web_ui.h"
 #include "version.h"
@@ -125,6 +126,7 @@ void handleModeSwitch(bool immediate = false) {
 uint8_t lastFix = 255;
 void onGnssEpoch() {
   HeightOut::update();
+  Survey::onEpoch();
   SdLogger::onEpoch();
   uint8_t fix = Gnss::gga().fixQuality;
   if (fix != lastFix) {
@@ -234,6 +236,7 @@ void loop() {
   SdLogger::loop();
   StatusLed::loop();
   Ota::loop();
+  Survey::loop();
   Geo::loop();
   handleAutoStart();
   handleSerialInput();
