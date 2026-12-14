@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#101815"><title>RTK-Rover</title><style>
+:root{color-scheme:dark;--bg:#101815;--panel:#17231e;--line:#304139;--text:#e9f2ec;--muted:#a1b4a9;--green:#a6e873;--amber:#f7bd78;--red:#ff9b94}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:850px;margin:auto;padding:20px 16px 100px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}.brand{display:flex;align-items:center;gap:12px}.logo{width:44px;height:44px;border:1px solid #536a4c;border-radius:12px;display:grid;place-items:center;color:var(--green)}h1,h2,h3,p{margin:0}h1{font-size:21px;letter-spacing:-.5px}h2{font-size:16px;margin-bottom:12px}.sub,small{color:var(--muted);font-size:12px}.badge{border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:5px 9px;font-size:11px;letter-spacing:1px;font-weight:700;white-space:nowrap}.badge.on{border-color:#536a4c;color:var(--green)}.badge.off{border-color:#72583d;color:var(--amber)}.notice{border-left:3px solid var(--amber);padding:8px 12px;color:#d9c8b3;font-size:12px;margin-bottom:16px;background:#28251e;border-radius:0 6px 6px 0}.tabs{display:flex;gap:5px;padding:4px;background:#131e19;border:1px solid var(--line);border-radius:11px;margin-bottom:18px;overflow:auto}.tabs button{flex:1;white-space:nowrap;padding:10px 9px;font-size:12px;border:0;background:none;color:var(--muted);min-height:0}.tabs button.active{background:#304237;color:var(--green);font-weight:700}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:17px;margin:12px 0}.hero{display:flex;justify-content:space-between;align-items:center;gap:10px}.fix{font-size:32px;font-weight:750;line-height:1.15;letter-spacing:-1px;color:var(--green)}.status{font-size:12px;color:var(--green);font-weight:600}.status.warn{color:var(--amber)}.status.off{color:var(--red)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}.metric{border:1px solid var(--line);border-radius:10px;padding:12px;background:#131e19;min-width:0}.metric b{display:block;font-size:25px;letter-spacing:-.6px;font-variant-numeric:tabular-nums}.metric small{display:block}.unit{font-size:12px;color:var(--muted);font-weight:400}.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}.row span:last-child{text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}input,select,button{font:inherit;border:1px solid #42554a;border-radius:8px;padding:10px 12px;background:#111b16;color:var(--text);min-width:0}input:not([type=checkbox]),select{width:100%}input[type=checkbox]{accent-color:var(--green);width:18px;height:18px}button{cursor:pointer;font-weight:600;min-height:42px}button.primary{background:var(--green);border-color:var(--green);color:#152216}button.secondary{background:#293a30}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions button{flex:1}.view{display:none}.view.active{display:block}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.satrow{display:grid;grid-template-columns:70px 1fr 90px;align-items:center;gap:10px;margin:9px 0;font-size:12px}.track{height:8px;background:#2c3b32;border-radius:20px;overflow:hidden}.track i{display:block;height:100%;background:var(--green);border-radius:20px}.mono{font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#b8d4c3}.check{display:flex;align-items:center;gap:9px;padding:8px 0}.foot{color:var(--muted);font-size:11px;text-align:center;margin-top:20px}.hint{font-size:12px;color:var(--amber)}.seg{display:flex;gap:6px;padding:4px;background:#131e19;border:1px solid var(--line);border-radius:11px;margin-bottom:4px}.seg button{flex:1;border:0;background:none;color:var(--muted);min-height:40px}.seg button.on{background:#304237;color:var(--green)}.seg button.on.gnss{color:var(--amber);background:#3a3326}@media(max-width:520px){main{padding:15px 12px 75px}.panel{padding:14px}.pair{grid-template-columns:1fr;gap:0}.metric b{font-size:23px}.tabs button{padding:9px 7px;font-size:11px}.row{font-size:13px}.fix{font-size:29px}}@media(min-width:700px){.dashcols{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.dashcols>.panel{margin:0}}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+</style></head><body><main>
+<header><div class="brand"><div class="logo"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 5a14 14 0 0 1 14 14M5 10a9 9 0 0 1 9 9M5 15a4 4 0 0 1 4 4"/><circle cx="5" cy="19" r="1"/><path d="m14 4 6 6m-2-8 4 4"/></svg></div><div><h1 id="title">RTK-Rover</h1><div class="sub">LG290P · ESP32-S3</div></div></div><div class="badge" id="link">VERBINDE …</div></header>
+<div class="notice" id="offline" hidden>Keine Verbindung zum Rover. Die Seite muss vom Rover selbst geladen werden (z. B. http://172.20.10.10 oder http://192.168.4.1).</div>
+<nav class="tabs" aria-label="Navigation"><button class="active" data-tab="dash">Übersicht</button><button data-tab="gnss">GNSS</button><button data-tab="net">Verbindung</button><button data-tab="sd">Speicher</button><button data-tab="sys">System</button></nav>
+
+<section id="dash" class="view active">
+<div class="row"><span>Betriebsmodus</span><span class="status" id="swState">–</span></div><small id="modeNote" style="display:block;margin:0 4px 4px"></small>
+<div class="panel"><div class="hero"><div><div class="sub">Positionslösung</div><div class="fix" id="fix">–</div><div class="sub" id="fixNote"></div></div><div style="text-align:right"><div class="status" id="corr">–</div><small id="provider"></small></div></div>
+<div class="grid"><div class="metric"><small>Lageunsicherheit (1σ)</small><b id="hacc">–</b></div><div class="metric"><small>Höhenunsicherheit (1σ)</small><b id="vacc">–</b></div><div class="metric"><small>Satelliten verwendet</small><b id="sat">–</b></div><div class="metric"><small>Korrekturdatenalter</small><b id="age">–</b></div></div></div>
+<div class="panel" id="hOutPanel"><div class="sub">Höhe an QField / SW Maps</div><div class="fix" id="hOut">–</div><div class="status" id="hOutLabel">–</div><small id="hOutWarn"></small></div>
+<div class="dashcols"><div class="panel"><h2>Aktuelle Position</h2><div class="row"><span>Breitengrad</span><span id="lat">–</span></div><div class="row"><span>Längengrad</span><span id="lon">–</span></div><div class="row"><span>Rechtswert (UTM32)</span><span id="utmE">–</span></div><div class="row"><span>Hochwert (UTM32)</span><span id="utmN">–</span></div><div class="row"><span>Höhe NHN (DHHN2016)</span><span id="hNhn">–</span></div><div class="row"><span>Ellipsoidische Höhe</span><span id="hEll">–</span></div><div class="row"><span>Geoidhöhe Empfänger (Näherung)</span><span id="alt">–</span></div><div class="row"><span>Bodenhöhe NHN</span><span id="nhnGround">–</span></div><div class="row"><span>Bodenhöhe ellipsoidisch</span><span id="hEllGround">–</span></div><div class="row"><span>Ausgaberate</span><span id="hz">–</span></div><small id="poleNote">ETRS89 · Antennenposition ohne Stabkorrektur.</small></div>
+<div class="panel"><h2>Systemstatus</h2><div class="row"><span>LG290P / UART</span><span class="status" id="uartStatus">–</span></div><div class="row"><span>WLAN</span><span class="status" id="wifiStatus">–</span></div><div class="row"><span>NTRIP</span><span class="status" id="ntripStatus">–</span></div><div class="row"><span>Apps</span><span class="status" id="appStatus">–</span></div><div class="row"><span>MicroSD</span><span class="status" id="sdStatus">–</span></div></div></div>
+</section>
+
+<section id="gnss" class="view">
+<div class="panel"><h2>Satelliten und Signalqualität</h2><small>Mittleres C/N₀ der empfangenen Signale je System.</small><div id="bars"><p class="sub" style="margin-top:10px">Noch keine Satellitendaten.</p></div><div class="row"><span>HDOP</span><span id="hdop">–</span></div><div class="row"><span>UTC</span><span id="utc">–</span></div></div>
+<div class="panel"><h2>GNSS-Konfiguration</h2><label class="label" for="gnssRateHz">Positionsrate</label><select id="gnssRateHz"><option value="1">1 Hz · Punktaufnahme</option><option value="2">2 Hz</option><option value="5">5 Hz · Abstecken (Standard)</option><option value="10">10 Hz</option><option value="20">20 Hz</option></select><label class="label" for="gnssBaud">UART-Baudrate</label><select id="gnssBaud"><option>115200</option><option>460800</option><option>921600</option></select><small>Die Baudrate muss zur Einstellung des LG290P passen (Werkseinstellung 460800).</small><div class="actions"><button class="primary" data-save="gnss">Übernehmen und neu starten</button></div></div>
+<div class="panel"><h2>NMEA-Diagnose</h2><div class="mono" id="nmea">–</div><small id="nmeaStats"></small></div>
+</section>
+
+<section id="net" class="view">
+<div class="panel"><h2>Korrekturdienst (NTRIP)</h2><label class="label" for="profile">Profil</label><select id="profile"><option value="sapos">SAPOS Baden-Württemberg (VRS)</option><option value="centipede">Centipede RTK</option><option value="rtk2go">RTK2go</option><option value="custom">Benutzerdefiniert</option></select>
+<div class="pair"><div><label class="label" for="ntripHost">Server</label><input id="ntripHost" autocomplete="off"></div><div><label class="label" for="ntripPort">Port</label><input id="ntripPort" type="number" min="1" max="65535"></div></div>
+<label class="label" for="ntripMountpoint">Mountpoint</label><input id="ntripMountpoint" autocomplete="off">
+<div class="pair"><div><label class="label" for="ntripUser">Benutzername</label><input id="ntripUser" autocomplete="off"></div><div><label class="label" for="ntripPassword">Passwort</label><input id="ntripPassword" type="password" autocomplete="new-password"></div></div>
+<label class="label" for="ntripVersion">Protokoll</label><select id="ntripVersion"><option value="1">NTRIP 1.0</option><option value="2">NTRIP 2.0</option></select>
+<p class="hint" id="profileHint"></p><div class="actions"><button class="primary" data-save="ntrip">Speichern und neu starten</button></div></div>
+<div class="panel"><h2>WLAN</h2><label class="label" for="hotspotSsid">iPhone-Hotspot (Name des iPhones)</label><input id="hotspotSsid" autocomplete="off"><label class="label" for="hotspotPassword">Hotspot-Passwort</label><input id="hotspotPassword" type="password" autocomplete="new-password"><label class="check"><input type="checkbox" id="hotspotStaticIp"> Feste IP im Hotspot, wenn sie passt (iPhone), sonst automatisch</label><label class="label" for="hotspotIp">IP im Hotspot</label><input id="hotspotIp" autocomplete="off">
+<small>Am iPhone „Kompatibilität maximieren“ einschalten, der Rover kann nur 2,4 GHz.</small><div class="actions"><button class="primary" data-save="wifi">Speichern und neu starten</button></div></div>
+<div class="panel"><h2>Ausgabe an QField / SW Maps</h2><label class="check"><input type="checkbox" id="bleEnabled"> Bluetooth LE (Nordic UART)</label><label class="label" for="tcpPort">TCP-Port</label><input id="tcpPort" type="number" min="1" max="65535"><div class="row"><span>TCP-Adresse für QField</span><span id="tcpAddr">–</span></div><div class="actions"><button class="primary" data-save="out">Speichern und neu starten</button></div></div>
+</section>
+
+<section id="sys" class="view">
+
+<div class="panel"><h2>Höhe an die Apps</h2><label class="label" for="heightMode">QField / SW Maps erhalten</label><select id="heightMode"><option value="1">NHN · DHHN2016 (empfohlen)</option><option value="0">Ellipsoidisch · ETRS89</option><option value="2">Geoidhöhe des Empfängers (Näherung)</option></select><small>In QField und SW Maps die Höhenkorrektur immer auf „keine“ lassen. Bei NHN rechnet der Rover mit den Transformationsdaten von SAPOS (RTCM 1021/1023), wie ein Leica- oder Trimble-Controller. Ohne SAPOS nimmt er das amtliche Quasigeoid GCG2016 von der SD-Karte (Datei /geoid/gcg2016.bin). Fehlt beides, sendet der Rover die Geoidhöhe des Empfängers und warnt in der Übersicht. Passt zu DGM1 BW und EPSG:25832 + DHHN2016.</small><div class="actions"><button class="primary" data-save="height">Übernehmen</button></div></div>
+<div class="panel"><h2>Stab und Antenne</h2><label class="label" for="poleHeightM">Stablänge bis Antennengewinde (m)</label><input id="poleHeightM" type="number" step="0.001" min="0" max="10"><label class="label" for="antennaOffsetM">Antennenoffset Gewinde bis Phasenzentrum (m)</label><input id="antennaOffsetM" type="number" step="0.001" min="-1" max="1"><small>Aus dem Datenblatt der Antenne (L1-Phasenzentrum). Gesamtabzug: <b id="poleSum">–</b></small><label class="check"><input type="checkbox" id="poleToApps"> Stabkorrektur an die Apps senden</label><small>Aus (empfohlen): QField / SW Maps bekommen die Antennenhöhe, die Antennenhöhe trägst du in der App ein. An: die Apps bekommen die Bodenhöhe, die Antennenhöhe in der App muss dann 0 sein. Die NMEA-Aufzeichnung bleibt immer unkorrigiert, der Track enthält beide Höhen. Nur bei senkrechtem Stab (Libelle) gültig.</small><div class="actions"><button class="primary" data-save="pole">Übernehmen</button></div></div>
+<div class="panel"><h2>Firmware</h2><div class="row"><span>Installiert</span><span id="fwCur">–</span></div><div class="row"><span>Neueste auf GitHub</span><span class="status" id="fwLatest">noch nicht gesucht</span></div><div class="row"><span>Downloadgröße</span><span id="fwSize">–</span></div><div id="fwBar" style="display:none;height:8px;border-radius:4px;background:var(--line);margin:10px 0 4px;overflow:hidden"><div id="fwBarIn" style="height:100%;width:0;background:var(--green);transition:width .4s"></div></div><p class="hint" id="fwNote"></p><div class="mono" id="fwNotes" style="display:none;margin-top:8px;max-height:180px;overflow:auto"></div><div class="actions"><button class="secondary" id="fwCheck">Nach Update suchen</button><button class="primary" id="fwInstall" style="display:none">Update installieren</button></div><small>Updates kommen von GitHub und brauchen Internet (Schalter auf I). Einstellungen bleiben erhalten. Startet die neue Version nicht sauber, kehrt der Rover beim nächsten Einschalten zur alten zurück.</small></div>
+<div class="panel"><h2>Gerät</h2><div class="row"><span>Name</span><span id="sysName">–</span></div><div class="row"><span>Laufzeit</span><span id="uptime">–</span></div><div class="row"><span>Freier Speicher</span><span id="heap">–</span></div><div class="row"><span>Einrichtungs-WLAN</span><span id="ap">–</span></div><div class="row"><span>RTCM empfangen</span><span id="rtcm">–</span></div><div class="row"><span>Höhen-Transformation (1021/1023)</span><span class="status" id="rtcmTrans">–</span></div><div class="row"><span>NHN-Korrektur (NHN − ellipsoidisch)</span><span id="nhnCorr">–</span></div><div class="row"><span>Quasigeoid-Datei GCG2016 (SD)</span><span class="status" id="gridState">–</span></div><div class="row"><span>Vergleich SAPOS − GCG2016</span><span id="gridDiff">–</span></div><div class="row"><span>Projektion (1025)</span><span id="proj">–</span></div><div class="row" style="align-items:flex-start"><span>RTCM-Nachrichtentypen</span><span id="rtcmTypes" style="text-align:right;max-width:60%;word-break:break-word;font-size:12px">–</span></div><div class="actions"><button class="secondary" id="restart">Rover neu starten</button></div></div>
+<div class="panel"><h2>Systemprotokoll</h2><div class="mono" id="logs">–</div><small>Die letzten Meldungen. Vollständig auf der SD-Karte in RTK/system.log.</small></div>
+</section>
+
+<section id="sd" class="view">
+<div class="panel"><h2>MicroSD · Adafruit 4682</h2><div class="row"><span>Karte</span><span class="status" id="sdCard">–</span></div><div class="row"><span>Speicher frei</span><span id="sdFree">–</span></div><div class="row"><span>Aufzeichnung</span><span class="status" id="sdRec">–</span></div><div class="row"><span>Positionen im Track</span><span id="sdRows">–</span></div>
+<h2 style="margin-top:15px">Aufzuzeichnende Daten</h2><label class="check"><input type="checkbox" checked disabled> Systemprotokoll (immer, sobald eine Karte steckt)</label><label class="check"><input type="checkbox" id="logTrack"> Positions-Track (CSV, für QGIS)</label><label class="check"><input type="checkbox" id="logNmea"> NMEA-Rohdaten</label>
+<label class="label" for="logTrackIntervalMs">Track-Intervall</label><select id="logTrackIntervalMs"><option value="0">Jede Position (Ausgaberate)</option><option value="1000">1 pro Sekunde</option><option value="5000">Alle 5 Sekunden</option></select>
+<label class="check"><input type="checkbox" id="logAutoStart"> Aufzeichnung beim Einschalten automatisch starten</label>
+<div class="actions"><button class="primary" id="record">Aufzeichnung starten</button></div><p class="hint" id="sdError"></p></div>
+<div class="panel"><h2>Aufzeichnungen</h2><div id="files"><p class="sub">Keine Dateien.</p></div><small>Downloads am besten nicht während einer laufenden Messung: Große Dateien belasten den Rover kurz.</small></div>
+</section>
+<footer class="foot">RTK-Rover · Vermessung und Absteckung<br><span id="message" role="status" aria-live="polite"></span></footer></main>
+<script>
+const $=id=>document.getElementById(id);
+const de=(x,n)=>Number(x).toLocaleString('de-DE',{minimumFractionDigits:n,maximumFractionDigits:n});
+const msg=s=>{$('message').textContent=s};
+function tab(t){document.querySelectorAll('.view').forEach(e=>e.classList.toggle('active',e.id===t));document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===t))}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+function setStatus(id,text,cls){const e=$(id);e.textContent=text;e.className='status'+(cls?' '+cls:'')}
+function fmtLen(m){if(m==null)return'–';if(m>=10)return de(m,1)+' <span class="unit">m</span>';const c=m*100;return de(c,c<10?1:0)+' <span class="unit">cm</span>'}
+const FIX={0:['KEIN FIX','Keine gültige Position','off'],1:['GNSS SINGLE','Autonome Lösung ohne Korrekturen','warn'],2:['DGPS','Code-Korrekturen','warn'],4:['RTK FIX','Mehrdeutigkeiten ganzzahlig gelöst',''],5:['RTK FLOAT','Mehrdeutigkeiten noch nicht gelöst','warn'],6:['GESCHÄTZT','Koppelnavigation','warn']};
+let failures=0;
+async function poll(){
+ try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw 0;const s=await r.json();failures=0;render(s);$('offline').hidden=true;$('link').textContent='VERBUNDEN';$('link').className='badge on'}
+ catch(e){if(++failures>2){$('offline').hidden=false;$('link').textContent='OFFLINE';$('link').className='badge off'}}
+ setTimeout(poll,1000)}
+function render(s){
+ const g=s.gnss,f=FIX[g.fix]||['?','',''];
+ $('title').textContent=s.system.name;
+ $('fix').textContent=g.receiving?f[0]:'KEINE DATEN';$('fixNote').textContent=g.receiving?f[1]:'Keine NMEA-Daten vom LG290P';
+ $('fix').style.color=!g.receiving||f[2]==='off'?'var(--red)':f[2]==='warn'?'var(--amber)':'var(--green)';
+ $('hacc').innerHTML=fmtLen(g.hAcc);$('vacc').innerHTML=fmtLen(g.vAcc);
+ $('sat').textContent=g.receiving?g.sats:'–';
+ $('age').innerHTML=g.age>0?de(g.age,1)+' <span class="unit">s</span>':'–';
+ const has=g.lat!==undefined;
+ $('lat').textContent=has?de(Math.abs(g.lat),8)+'° '+(g.lat<0?'S':'N'):'–';
+ $('lon').textContent=has?de(Math.abs(g.lon),8)+'° '+(g.lon<0?'W':'E'):'–';
+ const H=g.height||{};
+ $('hEll').textContent=has?de(g.hEll,3)+' m':'–';$('hEllGround').textContent=has?de(g.hEllGround,3)+' m':'–';
+ $('hNhn').textContent=H.nhn!==undefined?de(H.nhn,3)+' m':'–';$('nhnGround').textContent=H.nhnGround!==undefined?de(H.nhnGround,3)+' m':'–';
+ $('utmE').textContent=g.utmE!==undefined?Number(g.utmE).toFixed(3).replace('.',',')+' m':'–';$('utmN').textContent=g.utmN!==undefined?Number(g.utmN).toFixed(3).replace('.',',')+' m':'–';
+ $('poleNote').textContent='ETRS89 · UTM32 (EPSG:25832) · Antenne minus '+de(g.poleOffset||0,3)+' m Stab+Offset'+(g.poleToApps?' · Apps erhalten die Bodenhöhe':' · Apps erhalten die Antennenhöhe');
+ $('hOut').textContent=H.out!==undefined?de(H.out,3)+' m':'–';
+ $('hOut').style.color=H.out===undefined?'var(--muted)':H.fallback?'var(--red)':H.used===1?'var(--green)':'var(--amber)';
+ setStatus('hOutLabel',H.label||'–',H.fallback?'off':H.used===1?'':'warn');
+ $('hOutWarn').textContent=H.warning&&H.out!==undefined?'⚠ '+H.warning:(H.used===1?'Passt zu DGM1 / DHHN2016. QField: Höhenkorrektur „keine“.'+(s.rtkMode?'':' Ohne Korrekturen nur auf Meter genau.'):H.used===0?'Ellipsoidische Höhe, nicht mit DGM1 vergleichbar (ca. 48 m höher).':'');
+ $('hOutWarn').style.color=H.fallback?'var(--red)':'';$('alt').textContent=has?de(g.alt,3)+' m':'–';
+ $('hz').textContent=g.rateHz?de(g.rateHz,0)+' Hz':'–';
+ setStatus('uartStatus',g.receiving?'Aktiv':'Keine Daten',g.receiving?'':'off');
+ const w=s.wifi;setStatus('wifiStatus',w.connected?w.ssid+' · '+w.rssi+' dBm':(w.apActive?'Einrichtungs-WLAN':'Getrennt'),w.connected?'':'warn');
+ const n=s.ntrip;setStatus('ntripStatus',n.enabled?n.state:'aus',n.streaming?'':'warn');
+ setStatus('corr',!n.enabled?'● Nur GNSS · keine Korrekturen':n.streaming?'● Korrekturen aktiv':(s.apps.externalRtcm>0?'● Korrekturen von App':'● Keine Korrekturen'),n.streaming?'':'warn');
+ const rtk=!!s.rtkMode,sw=s.switchState;
+ setStatus('swState',sw===1?'Schalter: I · RTK':sw===0?'Schalter: 0 · Nur GNSS':'–',sw===0?'warn':'');
+ $('modeNote').textContent=rtk?'Korrekturen über SAPOS (Internet nötig) · Genauigkeit 1–3 cm bei RTK FIX':'Ohne Korrekturen und ohne Internet · Genauigkeit ca. 1–3 m, Höhe ca. 2–5 m';
+ $('provider').textContent=n.enabled?n.host.replace(/^www\./,'')+' · '+n.mount:'';
+ const a=s.apps,parts=[];if(a.ble)parts.push('BLE · '+a.ble);if(a.tcp)parts.push('TCP · '+a.tcp);setStatus('appStatus',parts.length?parts.join(', '):'keine verbunden',parts.length?'':'warn');
+ $('tcpAddr').textContent=w.connected?w.ip+' : '+a.tcpPort:'–';
+ $('hdop').textContent=g.receiving?de(g.hdop,2):'–';$('utc').textContent=g.utc?g.utc.replace(/^(\d\d)(\d\d)(\d\d)/,'$1:$2:$3'):'–';
+ if(g.systems&&g.systems.length)$('bars').innerHTML=g.systems.map(x=>`<div class="satrow"><span>${x.name}</span><div class="track"><i style="width:${Math.min(100,x.cn0/55*100)}%"></i></div><span>${de(x.cn0,0)} dB-Hz · ${x.inView}</span></div>`).join('');
+ $('nmea').textContent=g.gga?g.gga.trim():'–';$('nmeaStats').textContent=g.sentences+' gültige Sätze, '+g.checksumErrors+' Prüfsummenfehler';
+ $('sysName').textContent=s.system.name;
+ const up=s.system.uptime;$('uptime').textContent=Math.floor(up/3600)+' h '+Math.floor(up%3600/60)+' min';
+ $('heap').textContent=de(s.system.heap/1024,0)+' KB RAM, '+de(s.system.psram/1048576,1)+' MB PSRAM';
+ $('ap').textContent=w.apActive?w.apSsid+' · '+w.apIp:'aus';
+ const d=s.sd;if(d)setStatus('sdStatus',!d.mounted?'keine Karte':d.recording?'● Aufzeichnung '+dur(d.seconds):'bereit · '+de(d.freeGB,1)+' GB frei',!d.mounted?'warn':'');
+ $('rtcmTypes').textContent=n.rtcmTypes||'–';setStatus('rtcmTrans',!n.rtcmMessages?'noch keine Daten':H.nhnValid?'aktiv, NHN wird berechnet':n.transform?'empfangen, noch nicht nutzbar':'nicht im Datenstrom',H.nhnValid?'':'warn');
+ $('nhnCorr').textContent=H.correction!==undefined?de(H.correction,3)+' m · '+(H.source||''):'–';
+ const GR=H.grid||{};setStatus('gridState',GR.loaded?'geladen · '+GR.rows+' × '+GR.cols+' Punkte':(GR.error||'–'),GR.loaded?'':'warn');
+ $('gridDiff').textContent=(H.saposN!==undefined&&H.gridN!==undefined)?de((H.saposN-H.gridN)*1000,1)+' mm':'–';
+ const P=H.projection;$('proj').textContent=P?'Typ '+P.type+' · L0 '+de(P.lon0,1)+'° · k0 '+P.k0+' · FE '+de(P.fe,0):'–';
+ $('rtcm').textContent=de(n.bytes/1024,1)+' KB von NTRIP'+(a.externalRtcm?', '+de(a.externalRtcm/1024,1)+' KB von App':'');
+}
+const PROFILES={sapos:['www.sapos-bw-ntrip.de',2101,'VRS_3_4G_BW',1,'SAPOS-BW: Zugangsdaten vom LGL erforderlich.'],centipede:['crtk.net',2101,'',1,'Centipede: Mountpoint der nächsten Basis eintragen, Benutzer/Passwort „centipede“.'],rtk2go:['rtk2go.com',2101,'',1,'RTK2go: Benutzername ist eine E-Mail-Adresse, Basisstation vorher prüfen.'],custom:['',2101,'',1,'Eigener NTRIP-Caster.']};
+$('profile').onchange=()=>{const p=PROFILES[$('profile').value];if($('profile').value!=='custom'){$('ntripHost').value=p[0];$('ntripPort').value=p[1];$('ntripMountpoint').value=p[2];$('ntripVersion').value=p[3]}$('profileHint').textContent=p[4]};
+const FIELDS={gnss:['gnssRateHz','gnssBaud'],ntrip:['ntripHost','ntripPort','ntripMountpoint','ntripUser','ntripPassword','ntripVersion'],wifi:['hotspotSsid','hotspotPassword','hotspotStaticIp','hotspotIp'],out:['bleEnabled','tcpPort'],pole:['poleHeightM','antennaOffsetM','poleToApps'],height:['heightMode']};
+const NUM=['heightMode','gnssRateHz','gnssBaud','ntripPort','ntripVersion','tcpPort','poleHeightM','antennaOffsetM'];
+async function loadConfig(){try{const c=await (await fetch('/api/config',{cache:'no-store'})).json();
+ Object.values(FIELDS).flat().forEach(k=>{const e=$(k);if(!e||c[k]===undefined)return;if(e.type==='checkbox')e.checked=c[k];else e.value=c[k]});
+ [['ntripPassword','ntripPasswordSet'],['hotspotPassword','hotspotPasswordSet']].forEach(([k,f])=>$(k).placeholder=c[f]?'•••••• (unverändert lassen)':'nicht gesetzt');
+ const prof=Object.keys(PROFILES).find(k=>PROFILES[k][0]===c.ntripHost)||'custom';$('profile').value=prof;$('profileHint').textContent=PROFILES[prof][4];
+ }catch(e){}}
+document.querySelectorAll('[data-save]').forEach(b=>b.onclick=async()=>{
+ const body={};FIELDS[b.dataset.save].forEach(k=>{const e=$(k);if(e.type==='checkbox')body[k]=e.checked;else if(NUM.includes(k))body[k]=Number(e.value);else body[k]=e.value});
+ const live=['pole','height'].includes(b.dataset.save);
+ if(!live&&!confirm('Einstellungen speichern? Der Rover startet danach neu.'))return;
+ try{const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();msg(!j.ok?'Fehler: '+j.error:j.restart?'Gespeichert. Der Rover startet neu …':'Übernommen.');if(j.ok)setTimeout(loadConfig,j.restart?8000:300)}catch(e){msg('Speichern fehlgeschlagen.')}});
+$('restart').onclick=async()=>{if(!confirm('Rover jetzt neu starten?'))return;try{await fetch('/api/restart',{method:'POST'});msg('Neustart …')}catch(e){}};
+const dur=s=>s>=3600?Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min':Math.floor(s/60)+' min '+(s%60)+' s';
+const fmtSize=b=>b>1048576?de(b/1048576,1)+' MB':de(b/1024,0)+' KB';
+const esc=x=>String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let sdRecording=false;
+const sdOpts=()=>({logTrack:$('logTrack').checked,logNmea:$('logNmea').checked,logTrackIntervalMs:Number($('logTrackIntervalMs').value),logAutoStart:$('logAutoStart').checked});
+async function loadSd(first){try{const d=await (await fetch('/api/sd',{cache:'no-store'})).json();
+ setStatus('sdCard',d.mounted?d.fsType+' · '+de(d.cardGB,1)+' GB':'keine Karte erkannt',d.mounted?'':'warn');
+ $('sdFree').textContent=d.mounted?de(d.freeGB,1)+' GB':'–';
+ sdRecording=d.recording;setStatus('sdRec',d.recording?'● läuft seit '+dur(d.seconds)+' · '+d.session:'gestoppt',d.recording?'':'warn');
+ $('sdRows').textContent=d.recording||d.trackRows?d.trackRows.toLocaleString('de-DE'):'–';
+ $('record').textContent=d.recording?'Aufzeichnung beenden':'Aufzeichnung starten';$('record').disabled=!d.mounted;
+ $('sdError').textContent=d.error||'';
+ if(first){$('logTrack').checked=d.logTrack;$('logNmea').checked=d.logNmea;$('logTrackIntervalMs').value=d.logTrackIntervalMs;$('logAutoStart').checked=d.logAutoStart}
+ const groups={};d.files.forEach(f=>(groups[f.session]=groups[f.session]||[]).push(f));
+ const names=Object.keys(groups).sort().reverse();
+ $('files').innerHTML=names.length?names.map(sess=>`<div style="margin:10px 0 4px"><b>${sess?esc(sess):'Allgemein'}</b>${sess&&!(d.recording&&sess===d.session)?` <button class="secondary" style="min-height:0;padding:3px 9px;font-size:11px;float:right" data-del="${esc(sess)}">Löschen</button>`:''}</div>`+groups[sess].map(f=>{const p=(sess?sess+'/':'')+f.name;return `<div class="row"><a style="color:var(--green)" href="/api/sd/download?path=${encodeURIComponent(p)}" download>${esc(f.name)}</a><span>${fmtSize(f.size)}</span></div>`}).join('')).join(''):'<p class="sub">Keine Dateien.</p>';
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Aufzeichnung „'+b.dataset.del+'“ endgültig löschen?'))return;const r=await (await fetch('/api/sd/delete?session='+encodeURIComponent(b.dataset.del),{method:'POST'})).json();msg(r.ok?'Gelöscht.':r.error);loadSd()});
+}catch(e){}}
+['logTrack','logNmea','logTrackIntervalMs','logAutoStart'].forEach(k=>$(k).onchange=()=>fetch('/api/sd/options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sdOpts())}));
+$('record').onclick=async()=>{try{const r=await (await fetch(sdRecording?'/api/sd/stop':'/api/sd/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sdOpts())})).json();msg(r.ok?(sdRecording?'Aufzeichnung beendet.':'Aufzeichnung gestartet.'):'Fehler: '+r.error)}catch(e){msg('Fehler beim Umschalten.')}loadSd()};
+let fwTimer=0;const mb=b=>de(b/1048576,2)+' MB';
+async function loadOta(){try{const o=await (await fetch('/api/ota',{cache:'no-store'})).json();
+ $('fwCur').textContent=o.current+(o.pendingVerify?' (neu, wird geprüft)':'');
+ const busy=o.state==='checking'||o.state==='downloading'||o.state==='done';
+ const lt={idle:['noch nicht gesucht','warn'],checking:['suche …',''],uptodate:[o.latest+' · aktuell',''],available:[o.latest+' · neu verfügbar','warn'],downloading:[o.latest+' · lädt '+o.progress+' %',''],done:[o.latest+' · installiert, Neustart …',''],error:[o.latest?o.latest:'–',o.latest?'':'warn']}[o.state]||['–',''];
+ setStatus('fwLatest',lt[0]+(o.published&&o.state!=='idle'?' · '+new Date(o.published).toLocaleDateString('de-DE'):''),lt[1]);
+ $('fwSize').textContent=o.size?mb(o.size):'–';
+ $('fwBar').style.display=o.state==='downloading'||o.state==='done'?'block':'none';$('fwBarIn').style.width=(o.state==='done'?100:o.progress)+'%';
+ $('fwNote').textContent=o.error||(o.rolledBack?'Das letzte Update ist beim Start gescheitert, die vorherige Version läuft wieder.':'')||(!o.online?'Für Updates den Schalter auf I stellen (Internet über den Hotspot).':'');
+ $('fwNotes').style.display=o.notes&&(o.state==='available'||o.state==='uptodate')?'block':'none';$('fwNotes').textContent=o.notes||'';
+ $('fwInstall').style.display=o.state==='available'?'':'none';$('fwInstall').textContent='Update auf '+o.latest+' installieren ('+mb(o.size)+')';
+ $('fwCheck').disabled=$('fwInstall').disabled=busy||!o.online;
+ clearTimeout(fwTimer);if(busy)fwTimer=setTimeout(loadOta,o.state==='done'?3000:1000);
+ if(o.state==='done'&&!window.fwReload)window.fwReload=setTimeout(()=>location.reload(),20000);
+}catch(e){clearTimeout(fwTimer);fwTimer=setTimeout(loadOta,3000)}}
+async function otaAction(a){try{const r=await (await fetch('/api/ota/'+a,{method:'POST'})).json();if(!r.ok)msg('Fehler: '+r.error);loadOta()}catch(e){msg('Keine Verbindung zum Rover.')}}
+$('fwCheck').onclick=()=>otaAction('check');
+$('fwInstall').onclick=()=>{if(confirm('Update installieren? Der Rover lädt die neue Firmware (ca. 1 Minute) und startet danach neu. Eine laufende Aufzeichnung wird beendet.'))otaAction('install')};
+async function loadLog(){try{const j=await (await fetch('/api/log',{cache:'no-store'})).json();$('logs').textContent=j.lines.slice().reverse().join('\n')||'–'}catch(e){}}
+setInterval(()=>{const v=document.querySelector('.view.active').id;if(v==='sd')loadSd();if(v==='sys')loadLog()},3000);
+document.querySelector('[data-tab=sd]').addEventListener('click',()=>loadSd());document.querySelector('[data-tab=sys]').addEventListener('click',()=>{loadLog();loadOta()});
+const poleSum=()=>$('poleSum').textContent=de((Number($('poleHeightM').value)||0)+(Number($('antennaOffsetM').value)||0),3)+' m';['poleHeightM','antennaOffsetM'].forEach(k=>$(k).oninput=poleSum);
+(async()=>{await loadConfig();poleSum()})();loadSd(true);poll();
+</script></body></html>

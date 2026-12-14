@@ -1,0 +1,67 @@
+// Zentrale Konfiguration. Standardwerte kommen aus dem Code bzw. aus secrets.h,
+// gespeicherte Werte aus dem NVS (Preferences) haben Vorrang.
+#pragma once
+
+#include <Arduino.h>
+
+struct AppConfig {
+  // WLAN: iPhone-Hotspot (Feld). Optional mit fester IP im Hotspot-Netz 172.20.10.0/28.
+  String hotspotSsid;
+  String hotspotPassword;
+  bool   hotspotStaticIp = true;
+  String hotspotIp = "172.20.10.10";
+
+  // GNSS
+  uint32_t gnssBaud = 460800;  // LG290P-Werkseinstellung
+  uint8_t  gnssRateHz = 5;     // Positionsrate: 1 Hz Punktaufnahme, 5 Hz Abstecken
+
+  // NTRIP
+  bool     ntripEnabled = true;
+  String   ntripHost = "www.sapos-bw-ntrip.de";
+  uint16_t ntripPort = 2101;
+  String   ntripMountpoint = "VRS_3_4G_BW";
+  String   ntripUser;
+  String   ntripPassword;
+  uint8_t  ntripVersion = 1;            // 1 = NTRIP v1, 2 = NTRIP v2
+  uint32_t ntripGgaIntervalMs = 10000;  // GGA-Intervall an den Caster (VRS)
+
+  // Ausgabe der Position an Apps
+  uint16_t tcpPort = 9000;              // QField-Standardport
+  bool     bleEnabled = true;
+  String   deviceName = "RTK-Rover";    // BLE-Name, Hostname, Name des Einrichtungs-WLANs
+  String   apPassword = "rtk-rover";    // Passwort des Einrichtungs-WLANs (min. 8 Zeichen)
+
+  // Stab und Antenne: Bodenhöhe = Antennenhöhe - (Stablänge + Antennenoffset)
+  float    poleHeightM = 0.0f;          // Stablänge bis Antennengewinde (m)
+  float    antennaOffsetM = 0.0f;       // Gewinde (ARP) bis Phasenzentrum (m), laut Datenblatt
+  bool     poleToApps = false;          // korrigierte Höhe in der GGA an die Apps senden
+  // Welche Höhe die Apps bekommen (QField/SW Maps mit Höhenkorrektur „keine“):
+  // 0 = ellipsoidisch (ETRS89), 1 = NHN (DHHN2016 aus SAPOS), 2 = Geoidhöhe des Empfängers
+  uint8_t  heightMode = 1;
+
+  // SD-Aufzeichnung (das Systemprotokoll läuft immer, sobald eine Karte steckt)
+  bool     logTrack = true;             // Positions-Track als CSV
+  bool     logNmea = true;              // NMEA-Rohdaten
+  uint32_t logTrackIntervalMs = 0;      // 0 = jede Epoche
+  bool     logAutoStart = false;        // Aufzeichnung nach dem Einschalten automatisch starten
+};
+
+// Globale Konfiguration
+extern AppConfig config;
+
+// Gesamter Höhenabzug vom Phasenzentrum bis zum Boden
+inline float poleOffsetM() { return config.poleHeightM + config.antennaOffsetM; }
+
+// Kippschalter (main.cpp): -1 = nicht aktiv, 0 = offen (Nur GNSS), 1 = geschlossen (RTK)
+extern int8_t modeSwitchState;
+
+namespace Config {
+// Lädt Standardwerte und überschreibt sie mit den im NVS gespeicherten.
+void load();
+// Speichert die aktuelle Konfiguration ins NVS (für die spätere Weboberfläche).
+void save();
+// Löscht alle gespeicherten Werte (zurück auf Standard).
+void reset();
+// Gibt die Konfiguration ohne Passwörter aus.
+void print(Print &out);
+}  // namespace Config

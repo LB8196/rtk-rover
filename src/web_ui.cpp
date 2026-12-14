@@ -1,0 +1,460 @@
+#include "web_ui.h"
+#include "syslog.h"
+
+#include <ArduinoJson.h>
+#include <WebServer.h>
+#include <WiFi.h>
+
+#include "config.h"
+#include "geo.h"
+#include "gnss.h"
+#include "height_out.h"
+#include "ntrip_client.h"
+#include "ota.h"
+#include "position_out.h"
+#include "rtcm_stats.h"
+#include "sd_logger.h"
+#include "version.h"
+#include "wifi_manager.h"
+
+// web/index.html wird über board_build.embed_txtfiles in die Firmware gelinkt
+extern const char index_html_start[] asm("_binary_web_index_html_start");
+
+namespace {
+WebServer server(80);
+uint32_t gRestartAt = 0;
+
+void sendJson(JsonDocument &doc, int code = 200) {
+  String out;
+  serializeJson(doc, out);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(code, "application/json", out);
+}
+
+void handleIndex() {
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send(200, "text/html; charset=utf-8", index_html_start);
+}
+
+void handleStatus() {
+  JsonDocument doc;
+  const GgaData &g = Gnss::gga();
+  const GstData &s = Gnss::gst();
+  uint32_t now = millis();
+
+  JsonObject gnss = doc["gnss"].to<JsonObject>();
+  bool fresh = g.valid && now - g.receivedAt < 3000;
+  gnss["receiving"] = fresh;
+  gnss["fix"] = fresh ? g.fixQuality : 0;
+  gnss["fixText"] = fresh ? Gnss::fixQualityText(g.fixQuality) : "keine Daten";
+  gnss["sats"] = g.satellites;
+  gnss["hdop"] = g.hdop;
+  if (fresh && g.fixQuality > 0) {
+    gnss["lat"] = serialized(String(g.latitude, 9));
+    gnss["lon"] = serialized(String(g.longitude, 9));
+    gnss["alt"] = g.altitude;
+    gnss["hEll"] = g.altitude + g.geoidSep;
+    gnss["hEllGround"] = g.altitude + g.geoidSep - poleOffsetM();
+    gnss["altGround"] = g.altitude - poleOffsetM();
+  }
+  {
+    const HeightOut::State &h = HeightOut::state();
+    JsonObject ho = gnss["height"].to<JsonObject>();
+    ho["mode"] = h.requested;
+    ho["used"] = h.used;
+    ho["label"] = h.label;
+    ho["warning"] = h.warning;
+    ho["fallback"] = h.fallback;
+    ho["nhnValid"] = h.nhnValid;
+    ho["source"] = h.nhnSource;
+    if (h.saposValid) ho["saposN"] = serialized(String(h.saposN, 3));
+    if (h.gridValid) ho["gridN"] = serialized(String(h.gridN, 3));
+    const Geo::GridStatus &gs = Geo::grid();
+    JsonObject gj = ho["grid"].to<JsonObject>();
+    gj["loaded"] = gs.loaded;
+    if (gs.loaded) {
+      gj["rows"] = gs.rows;
+      gj["cols"] = gs.cols;
+    } else {
+      gj["error"] = gs.error;
+    }
+    if (fresh && h.hasFix) {
+      ho["out"] = serialized(String(h.hOut, 3));
+      if (h.nhnValid) {
+        ho["nhn"] = serialized(String(h.hNhn, 3));
+        ho["nhnGround"] = serialized(String(h.hNhn - h.pole, 3));
+        ho["correction"] = serialized(String(h.hNhn - h.hEll, 3));
+      }
+      gnss["utmE"] = serialized(String(h.utmE, 3));
+      gnss["utmN"] = serialized(String(h.utmN, 3));
+    }
+    const Geo::Projection &pr = Geo::projection();
+    if (pr.valid) {
+      JsonObject pj = ho["projection"].to<JsonObject>();
+      pj["type"] = pr.type;
+      pj["lon0"] = pr.lon0;
+      pj["k0"] = serialized(String(pr.k0, 6));
+      pj["fe"] = pr.fe;
+      pj["fn"] = pr.fn;
+    }
+  }
+  gnss["poleOffset"] = poleOffsetM();
+  gnss["poleToApps"] = config.poleToApps;
+  gnss["age"] = g.diffAge;
+  gnss["utc"] = g.utcTime;
+  gnss["rateHz"] = Gnss::receiverRateHz();
+  if (s.valid && now - s.receivedAt < 5000) {
+    gnss["hAcc"] = sqrtf(s.stdLat * s.stdLat + s.stdLon * s.stdLon);
+    gnss["vAcc"] = s.stdAlt;
+  }
+  gnss["sentences"] = Gnss::nmeaSentences();
+  gnss["checksumErrors"] = Gnss::checksumErrors();
+  gnss["gga"] = Gnss::lastGgaSentence();
+
+  JsonArray systems = gnss["systems"].to<JsonArray>();
+  for (int i = 0; i < Gnss::SAT_SYSTEMS; i++) {
+    const SatSystemInfo &si = Gnss::satSystem(i);
+    if (si.inView == 0) continue;
+    JsonObject o = systems.add<JsonObject>();
+    o["name"] = Gnss::satSystemName(i);
+    o["inView"] = si.inView;
+    o["cn0"] = si.snrCount ? (float)si.snrSum / si.snrCount : 0;
+  }
+
+  JsonObject wifi = doc["wifi"].to<JsonObject>();
+  wifi["connected"] = WifiManager::connected();
+  wifi["ssid"] = WifiManager::ssid();
+  wifi["ip"] = WifiManager::connected() ? WiFi.localIP().toString() : "";
+  wifi["rssi"] = WifiManager::connected() ? WiFi.RSSI() : 0;
+  wifi["status"] = WifiManager::statusTextSta();
+  wifi["apActive"] = WifiManager::apActive();
+  wifi["apSsid"] = WifiManager::apSsid();
+  wifi["apIp"] = WifiManager::apIp();
+
+  JsonObject ntrip = doc["ntrip"].to<JsonObject>();
+  ntrip["enabled"] = config.ntripEnabled;
+  doc["rtkMode"] = config.ntripEnabled;
+  doc["switchState"] = modeSwitchState;
+  doc["offline"] = WifiManager::offline();
+  ntrip["state"] = NtripClient::stateText();
+  ntrip["streaming"] = NtripClient::state() == NtripClient::State::Streaming;
+  ntrip["host"] = config.ntripHost;
+  ntrip["mount"] = config.ntripMountpoint;
+  ntrip["bytes"] = NtripClient::bytesReceived();
+  ntrip["rtcmTypes"] = RtcmStats::summary();
+  ntrip["rtcmMessages"] = RtcmStats::messages();
+  ntrip["transform"] = RtcmStats::seen(1021) || RtcmStats::seen(1023);
+  ntrip["reconnects"] = NtripClient::reconnects();
+  ntrip["error"] = NtripClient::lastError();
+
+  JsonObject apps = doc["apps"].to<JsonObject>();
+  apps["tcp"] = PositionOut::tcpClients();
+  apps["ble"] = PositionOut::bleClients();
+  apps["tcpPort"] = config.tcpPort;
+  apps["externalRtcm"] = PositionOut::externalRtcmBytes();
+
+  SdLogger::Status sdst = SdLogger::status();
+  JsonObject sd = doc["sd"].to<JsonObject>();
+  sd["mounted"] = sdst.mounted;
+  sd["recording"] = sdst.recording;
+  sd["session"] = sdst.session;
+  sd["seconds"] = sdst.recordingSeconds;
+  sd["freeGB"] = sdst.freeBytes / 1e9;
+  sd["error"] = sdst.error;
+
+  JsonObject sys = doc["system"].to<JsonObject>();
+  sys["uptime"] = now / 1000;
+  sys["heap"] = ESP.getFreeHeap();
+  sys["psram"] = ESP.getFreePsram();
+  sys["name"] = config.deviceName;
+  sys["version"] = FW_VERSION;
+
+  sendJson(doc);
+}
+
+void handleGetConfig() {
+  JsonDocument doc;
+  doc["deviceName"] = config.deviceName;
+  doc["hotspotSsid"] = config.hotspotSsid;
+  doc["hotspotPasswordSet"] = !config.hotspotPassword.isEmpty();
+  doc["hotspotStaticIp"] = config.hotspotStaticIp;
+  doc["hotspotIp"] = config.hotspotIp;
+  doc["gnssBaud"] = config.gnssBaud;
+  doc["gnssRateHz"] = config.gnssRateHz;
+  doc["ntripEnabled"] = config.ntripEnabled;
+  doc["ntripHost"] = config.ntripHost;
+  doc["ntripPort"] = config.ntripPort;
+  doc["ntripMountpoint"] = config.ntripMountpoint;
+  doc["ntripUser"] = config.ntripUser;
+  doc["ntripPasswordSet"] = !config.ntripPassword.isEmpty();
+  doc["ntripVersion"] = config.ntripVersion;
+  doc["ntripGgaIntervalMs"] = config.ntripGgaIntervalMs;
+  doc["tcpPort"] = config.tcpPort;
+  doc["bleEnabled"] = config.bleEnabled;
+  doc["poleHeightM"] = config.poleHeightM;
+  doc["antennaOffsetM"] = config.antennaOffsetM;
+  doc["poleToApps"] = config.poleToApps;
+  doc["heightMode"] = config.heightMode;
+  sendJson(doc);
+}
+
+// Übernimmt nur Felder, die im JSON vorkommen. Leere Passwörter = unverändert.
+void handlePostConfig() {
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("plain"))) {
+    JsonDocument err;
+    err["ok"] = false;
+    err["error"] = "Ungueltiges JSON";
+    sendJson(err, 400);
+    return;
+  }
+
+  auto setStr = [&](const char *key, String &target) {
+    if (in[key].is<const char *>()) target = in[key].as<String>();
+  };
+  auto setPass = [&](const char *key, String &target) {
+    if (in[key].is<const char *>() && !in[key].as<String>().isEmpty()) target = in[key].as<String>();
+  };
+
+  setStr("deviceName", config.deviceName);
+  setStr("hotspotSsid", config.hotspotSsid);
+  setPass("hotspotPassword", config.hotspotPassword);
+  if (in["hotspotStaticIp"].is<bool>()) config.hotspotStaticIp = in["hotspotStaticIp"];
+  setStr("hotspotIp", config.hotspotIp);
+  if (in["gnssBaud"].is<uint32_t>()) config.gnssBaud = in["gnssBaud"];
+  if (in["gnssRateHz"].is<uint8_t>()) config.gnssRateHz = constrain(in["gnssRateHz"].as<int>(), 1, 20);
+  setStr("ntripHost", config.ntripHost);
+  if (in["ntripPort"].is<uint16_t>()) config.ntripPort = in["ntripPort"];
+  setStr("ntripMountpoint", config.ntripMountpoint);
+  setStr("ntripUser", config.ntripUser);
+  setPass("ntripPassword", config.ntripPassword);
+  if (in["ntripVersion"].is<uint8_t>()) config.ntripVersion = in["ntripVersion"] == 2 ? 2 : 1;
+  if (in["tcpPort"].is<uint16_t>()) config.tcpPort = in["tcpPort"];
+  if (in["bleEnabled"].is<bool>()) config.bleEnabled = in["bleEnabled"];
+  if (in["poleHeightM"].is<float>()) config.poleHeightM = constrain(in["poleHeightM"].as<float>(), 0.0f, 10.0f);
+  if (in["antennaOffsetM"].is<float>())
+    config.antennaOffsetM = constrain(in["antennaOffsetM"].as<float>(), -1.0f, 1.0f);
+  if (in["poleToApps"].is<bool>()) config.poleToApps = in["poleToApps"];
+  if (in["heightMode"].is<uint8_t>()) config.heightMode = min<uint8_t>(in["heightMode"].as<uint8_t>(), 2);
+
+  Config::save();
+
+  // Stab-Einstellungen wirken sofort, alles andere braucht einen Neustart
+  bool restart = false;
+  for (JsonPair kv : in.as<JsonObject>()) {
+    const char *k = kv.key().c_str();
+    if (strcmp(k, "poleHeightM") && strcmp(k, "antennaOffsetM") && strcmp(k, "poleToApps") &&
+        strcmp(k, "heightMode"))
+      restart = true;
+  }
+  if (restart) {
+    LOGF("[Web] Konfiguration gespeichert, Neustart in 1 s.");
+    gRestartAt = millis() + 1000;
+  } else {
+    LOGF("[Web] Modus %s (Schalter), Stab %.3f m + Antenne %.3f m, an Apps %s, Hoehe: %s",
+         config.ntripEnabled ? "RTK" : "Nur GNSS", config.poleHeightM, config.antennaOffsetM,
+         config.poleToApps ? "an" : "aus", HeightOut::modeName(config.heightMode));
+  }
+
+  JsonDocument out;
+  out["ok"] = true;
+  out["restart"] = restart;
+  sendJson(out);
+}
+
+// ---------- SD-Karte ----------
+void handleSdStatus() {
+  JsonDocument doc;
+  SdLogger::Status s = SdLogger::status();
+  doc["mounted"] = s.mounted;
+  doc["fsType"] = s.fsType;
+  doc["cardGB"] = s.cardBytes / 1e9;
+  doc["freeGB"] = s.freeBytes / 1e9;
+  doc["recording"] = s.recording;
+  doc["session"] = s.session;
+  doc["seconds"] = s.recordingSeconds;
+  doc["trackRows"] = s.trackRows;
+  doc["error"] = s.error;
+  doc["logTrack"] = config.logTrack;
+  doc["logNmea"] = config.logNmea;
+  doc["logTrackIntervalMs"] = config.logTrackIntervalMs;
+  doc["logAutoStart"] = config.logAutoStart;
+
+  JsonArray files = doc["files"].to<JsonArray>();
+  SdLogger::listFiles(
+      [](const char *session, const char *name, uint64_t size, void *ctx) {
+        JsonObject o = static_cast<JsonArray *>(ctx)->add<JsonObject>();
+        o["session"] = session;
+        o["name"] = name;
+        o["size"] = size;
+      },
+      &files);
+  sendJson(doc);
+}
+
+// Body: {"logTrack":true,"logNmea":true,"logTrackIntervalMs":0,"logAutoStart":false}
+// Die Auswahl wird gespeichert (ohne Neustart) und die Aufzeichnung gestartet.
+void handleSdStart() {
+  JsonDocument in;
+  deserializeJson(in, server.arg("plain"));
+  if (in["logTrack"].is<bool>()) config.logTrack = in["logTrack"];
+  if (in["logNmea"].is<bool>()) config.logNmea = in["logNmea"];
+  if (in["logTrackIntervalMs"].is<uint32_t>()) config.logTrackIntervalMs = in["logTrackIntervalMs"];
+  if (in["logAutoStart"].is<bool>()) config.logAutoStart = in["logAutoStart"];
+  Config::save();
+
+  JsonDocument out;
+  if (!config.logTrack && !config.logNmea) {
+    out["ok"] = false;
+    out["error"] = "Bitte Track oder NMEA auswaehlen";
+    sendJson(out, 400);
+    return;
+  }
+  SdLogger::Options opt;
+  opt.track = config.logTrack;
+  opt.nmea = config.logNmea;
+  opt.trackIntervalMs = config.logTrackIntervalMs;
+  bool ok = SdLogger::startRecording(opt);
+  out["ok"] = ok;
+  if (!ok) out["error"] = SdLogger::status().error;
+  sendJson(out, ok ? 200 : 409);
+}
+
+void handleSdStop() {
+  SdLogger::stopRecording();
+  JsonDocument out;
+  out["ok"] = true;
+  sendJson(out);
+}
+
+// Nur die Optionen speichern (z. B. Autostart umschalten), ohne Aufzeichnung zu starten
+void handleSdOptions() {
+  JsonDocument in;
+  deserializeJson(in, server.arg("plain"));
+  if (in["logTrack"].is<bool>()) config.logTrack = in["logTrack"];
+  if (in["logNmea"].is<bool>()) config.logNmea = in["logNmea"];
+  if (in["logTrackIntervalMs"].is<uint32_t>()) config.logTrackIntervalMs = in["logTrackIntervalMs"];
+  if (in["logAutoStart"].is<bool>()) config.logAutoStart = in["logAutoStart"];
+  Config::save();
+  JsonDocument out;
+  out["ok"] = true;
+  sendJson(out);
+}
+
+void handleSdDownload() {
+  String path = server.arg("path");
+  int64_t size = SdLogger::openForRead(path);
+  if (size < 0) {
+    server.send(404, "text/plain", "Datei nicht gefunden");
+    return;
+  }
+  String name = path.substring(path.lastIndexOf('/') + 1);
+  server.sendHeader("Content-Disposition", "attachment; filename=\"" + name + "\"");
+  server.setContentLength((size_t)size);
+  server.send(200, name.endsWith(".csv") ? "text/csv" : "text/plain", "");
+  static uint8_t buf[4096];
+  int n;
+  while ((n = SdLogger::readChunk(buf, sizeof(buf))) > 0) {
+    server.sendContent(reinterpret_cast<const char *>(buf), n);
+  }
+  SdLogger::closeRead();
+}
+
+void handleSdDelete() {
+  bool ok = SdLogger::deleteSession(server.arg("session"));
+  JsonDocument out;
+  out["ok"] = ok;
+  if (!ok) out["error"] = "Loeschen nicht moeglich (laufende Aufzeichnung?)";
+  sendJson(out, ok ? 200 : 409);
+}
+
+void handleLog() {
+  JsonDocument doc;
+  JsonArray lines = doc["lines"].to<JsonArray>();
+  SysLog::recent(
+      [](const SysLog::Entry &e, void *ctx) {
+        uint64_t utc = Gnss::utcMsAt(e.ms);
+        String ts = utc ? Gnss::formatUtc(utc).substring(11, 19) : "+" + String(e.ms / 1000) + "s";
+        static_cast<JsonArray *>(ctx)->add(ts + "  " + e.text);
+      },
+      &lines);
+  sendJson(doc);
+}
+
+void handleOta() {
+  JsonDocument doc;
+  Ota::Info i = Ota::info();
+  doc["current"] = FW_VERSION;
+  doc["repo"] = OTA_REPO;
+  doc["state"] = Ota::stateName(i.state);
+  doc["latest"] = i.latest;
+  doc["published"] = i.published;
+  doc["notes"] = i.notes;
+  doc["size"] = i.size;
+  doc["progress"] = i.progress;
+  doc["error"] = i.error;
+  doc["checkedAgo"] = i.checkedAt ? (millis() - i.checkedAt) / 1000 : -1;
+  doc["online"] = !WifiManager::offline() && WifiManager::connected();
+  doc["pendingVerify"] = Ota::pendingVerify();
+  doc["rolledBack"] = Ota::rolledBack();
+  sendJson(doc);
+}
+
+void handleOtaAction(bool install) {
+  JsonDocument out;
+  String err;
+  bool ok = install ? Ota::startInstall(err) : Ota::startCheck(err);
+  out["ok"] = ok;
+  if (!ok) out["error"] = err;
+  sendJson(out);
+}
+
+void handleRestart() {
+  JsonDocument out;
+  out["ok"] = true;
+  sendJson(out);
+  gRestartAt = millis() + 500;
+}
+}  // namespace
+
+namespace WebUi {
+
+// Captive Portal: Im Einrichtungs-WLAN leitet jede unbekannte Adresse (auch die
+// Pruefseiten von iOS/Android/Windows) auf die Weboberflaeche um. Das Handy
+// oeffnet die Seite dann von selbst.
+void handleNotFound() {
+  if (WifiManager::apActive() && server.client().localIP() == WiFi.softAPIP()) {
+    server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
+    server.send(302, "text/plain", "");
+    return;
+  }
+  server.send(404, "text/plain", "Nicht gefunden");
+}
+
+void begin() {
+  server.on("/", HTTP_GET, handleIndex);
+  server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/config", HTTP_GET, handleGetConfig);
+  server.on("/api/config", HTTP_POST, handlePostConfig);
+  server.on("/api/restart", HTTP_POST, handleRestart);
+  server.on("/api/sd", HTTP_GET, handleSdStatus);
+  server.on("/api/sd/start", HTTP_POST, handleSdStart);
+  server.on("/api/sd/stop", HTTP_POST, handleSdStop);
+  server.on("/api/sd/options", HTTP_POST, handleSdOptions);
+  server.on("/api/sd/download", HTTP_GET, handleSdDownload);
+  server.on("/api/sd/delete", HTTP_POST, handleSdDelete);
+  server.on("/api/log", HTTP_GET, handleLog);
+  server.on("/api/ota", HTTP_GET, handleOta);
+  server.on("/api/ota/check", HTTP_POST, [] { handleOtaAction(false); });
+  server.on("/api/ota/install", HTTP_POST, [] { handleOtaAction(true); });
+  server.onNotFound(handleNotFound);
+  server.begin();
+  LOGF("[Web] Weboberflaeche auf Port 80 gestartet.");
+}
+
+void loop() {
+  server.handleClient();
+  if (gRestartAt && (int32_t)(millis() - gRestartAt) > 0) ESP.restart();
+}
+
+}  // namespace WebUi

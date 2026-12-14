@@ -1,0 +1,48 @@
+# Baut die Firmware, sobald ein Versions-Tag (z. B. v0.6.0) hochgeladen wird,
+# und veröffentlicht firmware.bin als GitHub-Release. Der Rover holt sich von dort
+# seine Updates (Reiter System → „Nach Update suchen“).
+#
+# Zugangsdaten (include/secrets.h) liegen nicht im Repo, die Release-Firmware
+# enthält deshalb keine. Jeder Rover behält seine eigenen Einstellungen.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: PlatformIO installieren
+        run: pip install --upgrade platformio
+
+      - name: Firmware bauen
+        run: |
+          test ! -f include/secrets.h || { echo "secrets.h darf nicht im Repo liegen"; exit 1; }
+          VERSION="${GITHUB_REF_NAME#v}"
+          export PLATFORMIO_BUILD_FLAGS="-DFW_VERSION=\\\"${VERSION}\\\""
+          pio run
+          cp .pio/build/esp32-s3-devkitc-1/firmware.bin firmware.bin
+          ls -l firmware.bin
+
+      - name: Release veröffentlichen
+        uses: softprops/action-gh-release@v2
+        with:
+          files: firmware.bin
+          generate_release_notes: true
