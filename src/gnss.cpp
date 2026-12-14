@@ -102,6 +102,9 @@ void parseRmc(char *body) {
   int mm = (f[9][2] - '0') * 10 + (f[9][3] - '0');
   int yy = (f[9][4] - '0') * 10 + (f[9][5] - '0');
   if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return;
+  // Ohne Fix meldet der LG290P ein Fantasiedatum (z. B. 2080-01-06): nur gültige
+  // RMC (Status A) mit plausiblem Jahr übernehmen
+  if (f[2][0] != 'A' || yy < 24 || yy > 79) return;
   gUtcDays = daysFromCivil(2000 + yy, mm, dd);
   gUtcDateAt = millis();
 }
