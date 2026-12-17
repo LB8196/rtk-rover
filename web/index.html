@@ -61,7 +61,9 @@
 <div class="panel" id="stGuide"><div class="hero"><div><div class="sub">Entfernung zum Sollpunkt</div><div class="fix" id="stDist">–</div><div class="sub" id="stFixNote"></div></div><svg id="stArrow" width="96" height="96" viewBox="-50 -50 100 100" style="flex:none"><circle r="46" fill="none" stroke="var(--line)" stroke-width="2"/><g id="stArrowG"><path d="M0,-40 L16,8 L5,4 L5,32 L-5,32 L-5,4 L-16,8 Z" fill="var(--green)"/></g></svg></div>
 <div class="grid"><div class="metric"><small>Nord / Süd</small><b id="stNS">–</b></div><div class="metric"><small>Ost / West</small><b id="stEW">–</b></div><div class="metric"><small>In Laufrichtung</small><b id="stFwd">–</b></div><div class="metric"><small>Höhe (Soll − Ist)</small><b id="stDH">–</b></div></div>
 <p class="hint" id="stWalk"></p>
-<div id="stCrossWrap" style="display:none;text-align:center;margin-top:10px"><svg id="stCross" width="230" height="230" viewBox="-115 -115 230 230"><circle r="100" fill="none" stroke="var(--line)"/><circle r="50" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/><path d="M-110,0H110M0,-110V110" stroke="var(--line)"/><text x="4" y="-102" fill="var(--muted)" font-size="11">N</text><text id="stScale" x="54" y="-6" fill="var(--muted)" font-size="10"></text><circle id="stTarget" r="9" fill="none" stroke="var(--amber)" stroke-width="3"/><circle r="4" fill="var(--text)"/></svg><div class="sub">Mitte = du (Stabspitze), oranger Ring = Sollpunkt (grün unter 2 cm), Norden oben</div></div></div>
+<div id="stCrossWrap" style="display:none;text-align:center;margin-top:10px"><svg id="stCross" width="230" height="230" viewBox="-115 -115 230 230"><circle r="100" fill="none" stroke="var(--line)"/><circle r="50" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/><path d="M-110,0H110M0,-110V110" stroke="var(--line)"/><circle id="stTargetRing" r="10" fill="none" stroke="var(--amber)" stroke-width="3"/><path d="M-16,0H16M0,-16V16" stroke="var(--amber)" stroke-width="2" id="stTargetCross"/><text id="stNorth" x="0" y="-102" fill="var(--muted)" font-size="12" font-weight="700" text-anchor="middle">N</text><text id="stScale" x="54" y="-6" fill="var(--muted)" font-size="10"></text><circle id="stMe" r="7" fill="var(--text)" stroke="#101815" stroke-width="2"/></svg>
+<div class="sub" id="stCrossNote">Mitte = Sollpunkt, weißer Punkt = du (Stabspitze). Grün unter 2 cm.</div>
+<label class="label" for="stOrient" style="text-align:left">Ausrichtung der Grafik</label><select id="stOrient"><option value="north">Norden oben</option><option value="walk">Laufrichtung oben</option></select></div></div>
 <div class="panel"><h2>Kontrollmessung</h2><label class="label" for="stSeconds">Beobachtungsdauer (Sekunden)</label><input id="stSeconds" type="number" min="1" max="600" value="5">
 <div class="actions"><button class="primary" id="stCheck" disabled>Punkt kontrollieren</button></div><p class="hint" id="stPhase"></p><div id="stLast"></div>
 <small>Misst den abgesteckten Punkt über die eingestellte Dauer und speichert Soll, Ist und Abweichung in &lt;Datei&gt;_kontrolle.csv im Ordner RTK/Absteckung.</small></div>
@@ -242,7 +244,13 @@ function stRender(s){const g=s.gnss||{},t=stTarget();
  const hNow=g.height&&g.height.nhnGround!==undefined?+g.height.nhnGround:null;
  if(t.h!==null&&hNow!==null){const dh=t.h-hNow;$('stDH').innerHTML=(dh>=0?'+':'−')+de(Math.abs(dh),3)+' m<small>'+(dh>=0?'auftragen':'abtragen')+'</small>'}else $('stDH').textContent=t.h===null?'keine Sollhöhe':'keine NHN';
  const cw=$('stCrossWrap');if(dist<1){cw.style.display='';const sc=dist<0.1?0.1:dist<0.3?0.3:1;$('stScale').textContent='r = '+(sc<1?de(sc*100,0)+' cm':'1 m');
-  $('stTarget').setAttribute('cx',dE/sc*100);$('stTarget').setAttribute('cy',-dN/sc*100);$('stTarget').setAttribute('stroke',dist<0.02?'var(--green)':'var(--amber)')}else cw.style.display='none'}
+  // Mitte = Sollpunkt; eigene Position relativ dazu (Ost, Nord), wahlweise gedreht nach Laufrichtung
+  let x=-dE,y=-dN,rot=0;const walk=$('stOrient').value==='walk';
+  if(walk&&stHead!==null){rot=stHead;const c=Math.cos(rot),s2=Math.sin(rot);[x,y]=[x*c-y*s2,x*s2+y*c]}
+  $('stMe').setAttribute('cx',x/sc*100);$('stMe').setAttribute('cy',-y/sc*100);
+  const col=dist<0.02?'var(--green)':'var(--amber)';$('stTargetRing').setAttribute('stroke',col);$('stTargetCross').setAttribute('stroke',col);
+  const nx=-Math.sin(rot)*102,ny=-Math.cos(rot)*102;$('stNorth').setAttribute('x',nx);$('stNorth').setAttribute('y',ny+4);
+  $('stCrossNote').textContent='Mitte = Sollpunkt, weißer Punkt = du (Stabspitze). Grün unter 2 cm. '+(walk?(stHead!==null?'Oben = zuletzt gelaufene Richtung, N zeigt nach Norden.':'Laufrichtung noch unbekannt, bis dahin Norden oben.'):'Norden oben.')}else cw.style.display='none'}
 async function stPoll(){clearTimeout(stTimer);if(!$('stake').classList.contains('active'))return;try{const s=await (await fetch('/api/status',{cache:'no-store'})).json();stRender(s)}catch(e){}stTimer=setTimeout(stPoll,400)}
 $('stImportBtn').onclick=()=>$('stImport').click();
 $('stImport').onchange=async()=>{const f=$('stImport').files[0];if(!f)return;$('stImportInfo').textContent='Lese Datei …';
@@ -254,6 +262,7 @@ $('stFiles').onchange=async()=>{const n=$('stFiles').value;if(!n)return;const r=
 $('stPrev').onclick=()=>{const s=$('stPoint');if(s.selectedIndex>0)s.selectedIndex--};
 $('stNext').onclick=()=>{const s=$('stPoint');if(s.selectedIndex<s.options.length-1)s.selectedIndex++};
 $('stNear').onclick=()=>{const h=stHist[stHist.length-1];if(!h||!stPts.length)return msg('Keine Position oder keine Punkte.');let bi=0,bd=1e18;stPts.forEach((p,i)=>{const d=(p.e-h[1])**2+(p.n-h[2])**2;if(d<bd){bd=d;bi=i}});$('stPoint').value=bi};
+{const o=localStorage.getItem('stOrient');if(o)$('stOrient').value=o;$('stOrient').onchange=()=>localStorage.setItem('stOrient',$('stOrient').value)}
 {const v=localStorage.getItem('stSeconds');if(v!==null)$('stSeconds').value=v;$('stSeconds').onchange=()=>localStorage.setItem('stSeconds',$('stSeconds').value)}
 $('stCheck').onclick=async()=>{try{if(stChecking){await fetch('/api/survey/cancel',{method:'POST'});loadStake();return}const t=stTarget();if(!t)return msg('Erst einen Sollpunkt wählen.');
  const sec=Math.max(1,Math.min(600,parseInt($('stSeconds').value)||5));const r=await (await fetch('/api/stake/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nr:t.nr,seconds:sec})})).json();if(!r.ok)msg('Fehler: '+r.error);loadStake()}catch(e){msg('Fehler bei der Kontrollmessung.')}};
