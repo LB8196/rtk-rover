@@ -50,6 +50,10 @@ void handleStatus() {
   gnss["fixText"] = fresh ? Gnss::fixQualityText(g.fixQuality) : "keine Daten";
   gnss["sats"] = g.satellites;
   gnss["hdop"] = g.hdop;
+  {
+    const DopData &d = Gnss::dop();
+    if (fresh && d.valid && millis() - d.receivedAt < 3000) gnss["pdop"] = d.pdop;
+  }
   if (fresh && g.fixQuality > 0) {
     gnss["lat"] = serialized(String(g.latitude, 9));
     gnss["lon"] = serialized(String(g.longitude, 9));

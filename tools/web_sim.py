@@ -173,7 +173,7 @@ def status():
                         f"{age if age else ''},{'0001' if age else ''}") if receiving else ""
 
     g = {"receiving": receiving, "fix": fix, "fixText": FIX_TEXT.get(fix, "?") if receiving else "keine Daten",
-         "sats": sats, "hdop": hdop, "age": age, "utc": utc if receiving else "",
+         "sats": sats, "hdop": hdop, "pdop": round(hdop * 1.6, 2), "age": age, "utc": utc if receiving else "",
          "rateHz": config["gnssRateHz"] if receiving else 0,
          "sentences": counters["sentences"], "checksumErrors": 0, "gga": gga, "systems": []}
     g.update({"poleOffset": pole_offset(), "poleToApps": config["poleToApps"]})
