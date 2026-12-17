@@ -70,6 +70,14 @@ void setRate(uint8_t hz);
 // Neu-Initialisierung: Warmstart-Befehl (PQTMHOT) an den LG290P. Die Positionslösung
 // einschließlich RTK-Mehrdeutigkeiten wird verworfen, Ephemeriden bleiben erhalten.
 void reinitialize();
+struct ReinitState {
+  bool running = false;     // läuft: warten bis Lösung verworfen und neuer RTK FIX da ist
+  bool dropped = false;     // Lösung wurde verworfen (kein FIX mehr)
+  uint32_t elapsedS = 0;    // Sekunden seit dem Befehl (laufend) bzw. bis zum FIX (fertig)
+  bool done = false;        // letzte Neu-Initialisierung abgeschlossen
+  bool timeout = false;     // kein FIX innerhalb von 5 min
+};
+ReinitState reinitState();
 // Vom Empfänger gemeldete Rate (0 = noch unbekannt)
 float receiverRateHz();
 

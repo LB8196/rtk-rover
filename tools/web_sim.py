@@ -81,21 +81,25 @@ def sd_status():
             "logTrack": config["logTrack"], "logNmea": config["logNmea"],
             "logTrackIntervalMs": config["logTrackIntervalMs"], "logAutoStart": config["logAutoStart"],
             "files": files if sim["sdcard"] else []}
-survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": "", "seconds": 10, "reinit": True}
+survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": "", "seconds": 10}
+reinit = {"t": 0}
 SIM_REINIT_S, SIM_FIX_S = 2, 6  # Simulierte Dauer: Lösung verwerfen, neuer FIX
+
+
+def reinit_status():
+    if not reinit["t"]:
+        return {"running": False, "dropped": False, "done": False, "timeout": False, "seconds": 0}
+    t = time.time() - reinit["t"]
+    total = SIM_REINIT_S + SIM_FIX_S
+    if t < total:
+        return {"running": True, "dropped": t >= SIM_REINIT_S, "done": False, "timeout": False, "seconds": int(t)}
+    return {"running": False, "dropped": True, "done": True, "timeout": False, "seconds": total}
 
 
 def survey_phase():
     if not survey["measure_t"]:
         return "idle", 0
-    t = time.time() - survey["measure_t"]
-    if survey["reinit"]:
-        if t < SIM_REINIT_S:
-            return "reinit", t
-        if t < SIM_REINIT_S + SIM_FIX_S:
-            return "waitfix", t - SIM_REINIT_S
-        t -= SIM_REINIT_S + SIM_FIX_S
-    return "observe", t
+    return "observe", time.time() - survey["measure_t"]
 
 
 def survey_status():
@@ -114,8 +118,7 @@ def survey_status():
                                      "e": 513201.920 + random.uniform(-20, 20), "n": 5402837.608 + random.uniform(-20, 20),
                                      "hNhn": 243.0 + random.uniform(-1, 1), "hEll": 291.1, "fix": fix, "epochs": survey["seconds"] * 5,
                                      "sdPos": spread * 100 * random.uniform(.3, 1), "sdH": spread * 150,
-                                     "seconds": survey["seconds"], **({"initS": SIM_FIX_S + SIM_REINIT_S} if survey["reinit"] else {}),
-                                     "fixTimeout": False,
+                                     "seconds": survey["seconds"],
                                      "hdop": 0.55, "pdop": 0.98, "vdop": 0.81})
             survey["error"] = ""
     phase, pt = survey_phase()
@@ -241,6 +244,7 @@ def status():
                "seconds": int(now - sd["started"]) if sd["recording"] else 0, "freeGB": 63.2, "error": ""},
         "system": {"uptime": int(now - START), "heap": 182000 + random.randint(-2000, 2000), "psram": 8250000,
                    "name": config["deviceName"], "version": "0.6.0-dev"},
+        "reinit": reinit_status(),
     }
 
 
@@ -393,7 +397,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"ok": False, "error": "Erst eine Erhebung starten."})
             data = json.loads(body or "{}")
             survey.update(measure_t=time.time(), code=(data.get("code") or "")[:40], error="",
-                          seconds=max(1, min(600, int(data.get("seconds") or 10))), reinit=bool(data.get("reinit", True)))
+                          seconds=max(1, min(600, int(data.get("seconds") or 10))))
+            self.json({"ok": True})
+        elif url.path == "/api/gnss/reinit":
+            reinit["t"] = time.time()
             self.json({"ok": True})
         elif url.path == "/api/survey/cancel":
             survey.update(measure_t=0, error="Messung abgebrochen.")

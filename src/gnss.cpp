@@ -79,6 +79,8 @@ void parseGga(char *body) {
 
 GstData gGst;
 DopData gDop;
+bool gReinitRunning = false, gReinitDropped = false, gReinitDone = false, gReinitTimeout = false;
+uint32_t gReinitStart = 0, gReinitSeconds = 0;
 Gnss::EpochHandler gEpochHandler = nullptr;
 
 // Datum aus RMC (ddmmyy) als Tage seit 1970
@@ -400,6 +402,20 @@ void handleLine() {
       gLastGga = String(gLine) + "\r\n";  // für den NTRIP-Caster
       gLine[starPos] = '\0';
       parseGga(gLine);
+      if (gReinitRunning) {
+        uint32_t el = millis() - gReinitStart;
+        if (!gReinitDropped && el > 1000 && gGga.fixQuality != 4) gReinitDropped = true;
+        bool fixBack = gGga.fixQuality == 4 && (gReinitDropped || el > 8000);  // FIX nie verloren: nach 8 s fertig
+        if (fixBack || el > 300000) {
+          gReinitRunning = false;
+          gReinitDone = true;
+          gReinitTimeout = !fixBack;
+          gReinitSeconds = (el + 500) / 1000;
+          if (fixBack && gReinitDropped) LOGF("[GNSS] Neu-Initialisierung: RTK FIX nach %lu s", (unsigned long)gReinitSeconds);
+          else if (fixBack) LOGF("[GNSS] Neu-Initialisierung: FIX blieb bestehen, Loesung wurde nicht verworfen");
+          else LOGF("[GNSS] Neu-Initialisierung: kein RTK FIX nach 5 min");
+        }
+      }
       publishSatEpoch();  // GGA beginnt beim LG290P eine neue Epoche
       isGga = true;
     } else if (strncmp(type, "RMC", 3) == 0) {
@@ -454,7 +470,20 @@ void loop() {
   cfgLoop();
 }
 
+ReinitState reinitState() {
+  ReinitState s;
+  s.running = gReinitRunning;
+  s.dropped = gReinitDropped;
+  s.done = gReinitDone;
+  s.timeout = gReinitTimeout;
+  s.elapsedS = gReinitRunning ? (millis() - gReinitStart) / 1000 : gReinitSeconds;
+  return s;
+}
+
 void reinitialize() {
+  gReinitRunning = true;
+  gReinitDropped = gReinitDone = gReinitTimeout = false;
+  gReinitStart = millis();
   sendCommand("PQTMHOT");
   LOGF("[GNSS] Neu-Initialisierung angefordert (Hot Start)");
 }
