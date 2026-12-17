@@ -293,6 +293,19 @@ bool recording() { return gStatus.recording; }
 
 String fileTimeTag() { return timeTag(); }
 
+static bool safeRelPath(const String &p);
+
+bool exists(const String &relPath) {
+  if (!gMounted || !safeRelPath(relPath)) return false;
+  return sd.exists((String(ROOT) + "/" + relPath).c_str());
+}
+
+bool removeFile(const String &relPath) {
+  if (!gMounted || !safeRelPath(relPath)) return false;
+  String path = String(ROOT) + "/" + relPath;
+  return sd.exists(path.c_str()) && sd.remove(path.c_str());
+}
+
 bool makeDir(const String &relDir) {
   if (!gMounted) return false;
   String path = String(ROOT) + "/" + relDir;

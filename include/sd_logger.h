@@ -51,6 +51,8 @@ bool mounted();    // Karte eingelegt und lesbar
 String fileTimeTag();  // Zeitstempel für Ordner-/Dateinamen (deutsche Zeit)
 bool makeDir(const String &relDir);
 bool appendText(const String &relPath, const String &text);
+bool removeFile(const String &relPath);
+bool exists(const String &relPath);
 
 // Dateiliste für die Weboberfläche: fn wird für jede Datei unter RTK/ aufgerufen.
 void listFiles(void (*fn)(const char *session, const char *name, uint64_t size, void *ctx), void *ctx);

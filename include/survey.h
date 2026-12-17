@@ -34,6 +34,24 @@ enum class Phase : uint8_t { Idle, Observe };
 // startet die Punktmessung: seconds = Beobachtungsdauer (1–600)
 bool measure(const String &code, uint16_t seconds, String &err);
 void cancel();
+
+// Kontrollmessung beim Abstecken: misst wie ein Erhebungspunkt (ohne laufende Erhebung) und
+// schreibt Soll, Ist und Abweichung nach RTK/Absteckung/<file>_kontrolle.csv.
+struct CheckTarget {
+  String file, nr, code;
+  double e = 0, n = 0, h = NAN;
+};
+struct CheckResult {
+  bool valid = false;
+  String nr, time;
+  double dE = 0, dN = 0, dH = NAN;  // Ist minus Soll (m)
+  uint8_t fix = 0;
+  uint16_t seconds = 0;
+  bool saved = false;
+};
+bool measureCheck(const CheckTarget &t, uint16_t seconds, String &err);
+bool checking();  // läuft gerade eine Kontrollmessung
+const CheckResult &lastCheck();
 Phase phase();
 uint32_t phaseSeconds();   // Sekunden seit Beginn der aktuellen Phase
 uint16_t observeSeconds(); // eingestellte Beobachtungsdauer der laufenden Messung

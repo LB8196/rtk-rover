@@ -14,6 +14,7 @@
 #include "position_out.h"
 #include "rtcm_stats.h"
 #include "sd_logger.h"
+#include "stake.h"
 #include "survey.h"
 #include "version.h"
 #include "wifi_manager.h"
@@ -431,7 +432,7 @@ void handleOtaAction(bool install) {
 void handleSurvey() {
   JsonDocument doc;
   doc["active"] = Survey::active();
-  doc["measuring"] = Survey::measuring();
+  doc["measuring"] = Survey::measuring() && !Survey::checking();
   static const char *const PHASES[] = {"idle", "observe"};
   doc["phase"] = PHASES[(int)Survey::phase()];
   doc["phaseS"] = Survey::phaseSeconds();
@@ -475,6 +476,80 @@ void handleSurveyAction(int action) {
   else Survey::cancel();
   out["ok"] = ok;
   if (!ok) out["error"] = err;
+  sendJson(out);
+}
+
+void handleStake() {
+  JsonDocument doc;
+  doc["file"] = Stake::file();
+  doc["count"] = Stake::points().size();
+  std::vector<String> files;
+  Stake::listFiles(files);
+  JsonArray fa = doc["files"].to<JsonArray>();
+  for (const String &f : files) fa.add(f);
+  doc["checking"] = Survey::checking();
+  doc["phaseS"] = Survey::phaseSeconds();
+  doc["observeS"] = Survey::observeSeconds();
+  doc["error"] = Survey::lastError();
+  const Survey::CheckResult &r = Survey::lastCheck();
+  if (r.valid) {
+    JsonObject l = doc["last"].to<JsonObject>();
+    l["nr"] = r.nr;
+    l["time"] = r.time;
+    l["dE"] = serialized(String(r.dE, 3));
+    l["dN"] = serialized(String(r.dN, 3));
+    if (!isnan(r.dH)) l["dH"] = serialized(String(r.dH, 3));
+    l["fix"] = r.fix;
+    l["seconds"] = r.seconds;
+    l["saved"] = r.saved;
+  }
+  sendJson(doc);
+}
+
+// Punktliste als kompaktes Text-Format (spart Speicher gegenüber JSON): nr;code;e;n;h je Zeile
+void handleStakePoints() {
+  String out;
+  out.reserve(Stake::points().size() * 40 + 16);
+  for (const Stake::Target &t : Stake::points()) {
+    char row[140];
+    char h[16] = "";
+    if (!isnan(t.h)) snprintf(h, sizeof(h), "%.3f", t.h);
+    snprintf(row, sizeof(row), "%s;%s;%.3f;%.3f;%s\n", t.nr.c_str(), t.code.c_str(), t.e, t.n, h);
+    out += row;
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "text/plain; charset=utf-8", out);
+}
+
+void handleStakeAction(int action) {
+  JsonDocument out;
+  String err;
+  bool ok = false;
+  if (action == 0) {
+    ok = Stake::importCsv(server.arg("name"), server.arg("plain"), err);
+  } else if (action == 1) {
+    ok = Stake::load(server.arg("name"), err);
+  } else {
+    JsonDocument in;
+    deserializeJson(in, server.arg("plain"));
+    const Stake::Target *t = Stake::find(in["nr"] | "");
+    if (!t) {
+      err = "Punkt nicht gefunden.";
+    } else {
+      Survey::CheckTarget c;
+      c.file = Stake::file();
+      c.nr = t->nr;
+      c.code = t->code;
+      c.e = t->e;
+      c.n = t->n;
+      c.h = t->h;
+      ok = Survey::measureCheck(c, in["seconds"] | 5, err);
+    }
+  }
+  out["ok"] = ok;
+  if (!ok) out["error"] = err;
+  out["count"] = Stake::points().size();
+  out["file"] = Stake::file();
   sendJson(out);
 }
 
@@ -524,6 +599,11 @@ void begin() {
     out["ok"] = true;
     sendJson(out);
   });
+  server.on("/api/stake", HTTP_GET, handleStake);
+  server.on("/api/stake/points", HTTP_GET, handleStakePoints);
+  server.on("/api/stake/import", HTTP_POST, [] { handleStakeAction(0); });
+  server.on("/api/stake/load", HTTP_POST, [] { handleStakeAction(1); });
+  server.on("/api/stake/check", HTTP_POST, [] { handleStakeAction(2); });
   server.on("/api/survey/cancel", HTTP_POST, [] { handleSurveyAction(3); });
   server.on("/api/ota/check", HTTP_POST, [] { handleOtaAction(false); });
   server.on("/api/ota/install", HTTP_POST, [] { handleOtaAction(true); });

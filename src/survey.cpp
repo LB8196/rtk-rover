@@ -16,6 +16,9 @@ String gFolder;
 String gError;
 std::vector<Point> gPoints;
 uint16_t gNextNr = 1;
+bool gCheckMode = false;
+CheckTarget gCheck;
+CheckResult gCheckResult;
 
 // laufende Messung
 bool gMeasuring = false;  // irgendeine Phase läuft
@@ -69,6 +72,7 @@ void finishMeasurement() {
   setPhase(Phase::Idle);
   if (gN == 0) {
     gError = "Keine Position während der Messung, Punkt nicht gespeichert.";
+    gCheckMode = false;
     LOGF("[Erhebung] %s", gError.c_str());
     return;
   }
@@ -102,6 +106,36 @@ void finishMeasurement() {
   char pdop[12] = "", vdop[12] = "";
   if (!isnan(p.pdop)) snprintf(pdop, sizeof(pdop), "%.2f", p.pdop);
   if (!isnan(p.vdop)) snprintf(vdop, sizeof(vdop), "%.2f", p.vdop);
+  if (gCheckMode) {
+    gCheckMode = false;
+    CheckResult &r = gCheckResult;
+    r = CheckResult();
+    r.valid = true;
+    r.nr = gCheck.nr;
+    r.time = p.time;
+    r.dE = p.east - gCheck.e;
+    r.dN = p.north - gCheck.n;
+    r.dH = isnan(gCheck.h) || isnan(p.hNhn) ? NAN : p.hNhn - gCheck.h;
+    r.fix = p.fix;
+    r.seconds = p.seconds;
+    String path = String("Absteckung/") + gCheck.file + "_kontrolle.csv";
+    String text;
+    if (!SdLogger::exists(path))
+      text = "punkt,code,zeit,soll_ost,soll_nord,soll_hoehe,ist_ost,ist_nord,ist_hoehe_nhn,d_ost_cm,d_nord_cm,"
+             "d_lage_cm,d_hoehe_cm,loesung,dauer_s,streuung_lage_cm,satelliten,pdop\n";
+    char sh[16] = "", dh[16] = "";
+    if (!isnan(gCheck.h)) snprintf(sh, sizeof(sh), "%.3f", gCheck.h);
+    if (!isnan(r.dH)) snprintf(dh, sizeof(dh), "%.1f", r.dH * 100);
+    char crow[360];
+    snprintf(crow, sizeof(crow), "%s,%s,%s,%.3f,%.3f,%s,%.3f,%.3f,%s,%.1f,%.1f,%.1f,%s,%s,%u,%.1f,%u,%s\n",
+             csvField(gCheck.nr).c_str(), csvField(gCheck.code).c_str(), p.time.c_str(), gCheck.e, gCheck.n, sh,
+             p.east, p.north, nhn, r.dE * 100, r.dN * 100, hypot(r.dE, r.dN) * 100, dh, fixCode(p.fix), p.seconds,
+             p.sdPos * 100, p.sats, pdop);
+    r.saved = SdLogger::appendText(path, text + crow);
+    gError = r.saved ? "" : "Kontrollmessung konnte nicht gespeichert werden.";
+    LOGF("[Abstecken] Kontrolle %s: dE %.3f dN %.3f, %s", gCheck.nr.c_str(), r.dE, r.dN, fixCode(p.fix));
+    return;
+  }
   char row[380];
   snprintf(row, sizeof(row), "%u,%s,%s,%.3f,%.3f,%s,%.3f,%.9f,%.9f,%s,%u,%u,%.1f,%.1f,%u,%.2f,%s,%s,%.1f,%.3f\n", p.nr,
            csvField(p.code).c_str(), p.time.c_str(), p.east, p.north, nhn, p.hEll, p.lat, p.lon, fixCode(p.fix),
@@ -184,8 +218,32 @@ bool measure(const String &code, uint16_t seconds, String &err) {
   return true;
 }
 
+bool measureCheck(const CheckTarget &t, uint16_t seconds, String &err) {
+  if (gMeasuring) {
+    err = "Es läuft bereits eine Messung.";
+    return false;
+  }
+  if (!SdLogger::mounted()) {
+    err = "Keine SD-Karte.";
+    return false;
+  }
+  gCheck = t;
+  gCheckMode = true;
+  gCheckResult = CheckResult();
+  gSeconds = constrain(seconds, 1, 600);
+  gMeasuring = true;
+  gError = "";
+  startObserve();
+  LOGF("[Abstecken] Kontrollmessung %s: %u s", t.nr.c_str(), gSeconds);
+  return true;
+}
+
+bool checking() { return gMeasuring && gCheckMode; }
+const CheckResult &lastCheck() { return gCheckResult; }
+
 void cancel() {
   if (!gMeasuring) return;
+  gCheckMode = false;
   gMeasuring = false;
   setPhase(Phase::Idle);
   gError = "Messung abgebrochen.";

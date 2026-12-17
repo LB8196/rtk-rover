@@ -83,6 +83,40 @@ def sd_status():
             "files": files if sim["sdcard"] else []}
 survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": "", "seconds": 10}
 reinit = {"t": 0}
+walk = {"e": 0.0, "n": 0.0}  # Versatz der simulierten Position (m), per /sim/walk
+stake = {"file": "", "files": {}, "check": None, "check_t": 0, "seconds": 5, "error": ""}
+
+
+def stake_parse(csv):
+    pts = []
+    for i, line in enumerate(csv.splitlines()):
+        f = (line.split(",") + [""] * 5)[:5]
+        try:
+            e, n = float(f[2]), float(f[3])
+        except ValueError:
+            if i == 0:
+                continue
+            raise
+        pts.append({"nr": f[0], "code": f[1], "e": e, "n": n, "h": float(f[4]) if f[4].strip() else None})
+    return pts
+
+
+def stake_status():
+    if stake["check_t"] and time.time() - stake["check_t"] >= stake["seconds"]:
+        stake["check_t"] = 0
+        t = stake["target"]
+        import random
+        de_, dn_ = walk["e"] + random.gauss(0, 0.004) - (t["e"] - 513201.920), walk["n"] + random.gauss(0, 0.004) - (t["n"] - 5402837.608)
+        stake["check"] = {"nr": t["nr"], "time": time.strftime("%Y-%m-%d %H:%M:%S"), "dE": round(de_, 3), "dN": round(dn_, 3),
+                          "fix": 4, "seconds": stake["seconds"], "saved": True}
+        if t["h"] is not None:
+            stake["check"]["dH"] = round(243.0 - t["h"], 3)
+    st = {"file": stake["file"], "count": len(stake["files"].get(stake["file"], [])), "files": sorted(stake["files"]),
+          "checking": bool(stake["check_t"]), "phaseS": int(time.time() - stake["check_t"]) if stake["check_t"] else 0,
+          "observeS": stake["seconds"], "error": stake["error"]}
+    if stake["check"]:
+        st["last"] = stake["check"]
+    return st
 SIM_REINIT_S, SIM_FIX_S = 2, 6  # Simulierte Dauer: Lösung verwerfen, neuer FIX
 
 
@@ -160,8 +194,8 @@ def status():
     if streaming:
         counters["rtcm"] += int(dt * 1100)
 
-    lat = BASE[0] + random.gauss(0, noise) / 111320
-    lon = BASE[1] + random.gauss(0, noise) / (111320 * math.cos(math.radians(BASE[0])))
+    lat = BASE[0] + (random.gauss(0, noise) + walk["n"]) / 111320
+    lon = BASE[1] + (random.gauss(0, noise) + walk["e"]) / (111320 * math.cos(math.radians(BASE[0])))
     alt = BASE[2] + random.gauss(0, noise * 1.6)
     sats = {4: 34, 5: 31, 1: 24, 0: 0}[fix]
     hdop = {4: 0.62, 5: 0.7, 1: 0.9, 0: 99.0}[fix]
@@ -312,6 +346,16 @@ class Handler(BaseHTTPRequestHandler):
             self.json(sd_status())
         elif path == "/api/ota":
             self.json(self.ota_status())
+        elif path == "/api/stake":
+            self.json(stake_status())
+        elif path == "/api/stake/points":
+            pts = stake["files"].get(stake["file"], [])
+            body = "".join(f"{p['nr']};{p['code']};{p['e']:.3f};{p['n']:.3f};{'' if p['h'] is None else format(p['h'], '.3f')}\n" for p in pts).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif path == "/api/survey":
             self.json(survey_status())
         elif path == "/api/log":
@@ -399,11 +443,39 @@ class Handler(BaseHTTPRequestHandler):
             survey.update(measure_t=time.time(), code=(data.get("code") or "")[:40], error="",
                           seconds=max(1, min(600, int(data.get("seconds") or 10))))
             self.json({"ok": True})
+        elif url.path == "/sim/walk":
+            q = parse_qs(url.query)
+            walk["e"] = float(q.get("e", ["0"])[0])
+            walk["n"] = float(q.get("n", ["0"])[0])
+            self.json({"ok": True})
+        elif url.path == "/api/stake/import":
+            name = parse_qs(url.query).get("name", ["Absteckung"])[0]
+            try:
+                stake["files"][name] = stake_parse(body)
+            except ValueError:
+                return self.json({"ok": False, "error": "Ungültige Zeile."})
+            stake["file"] = name
+            sd["files"].append({"session": "Absteckung", "name": name + ".csv", "size": len(body)})
+            self.json({"ok": True, "count": len(stake["files"][name]), "file": name})
+        elif url.path == "/api/stake/load":
+            name = parse_qs(url.query).get("name", [""])[0]
+            if name not in stake["files"]:
+                return self.json({"ok": False, "error": "Datei nicht gefunden."})
+            stake["file"] = name
+            self.json({"ok": True, "file": name})
+        elif url.path == "/api/stake/check":
+            data = json.loads(body or "{}")
+            t = next((p for p in stake["files"].get(stake["file"], []) if p["nr"] == data.get("nr")), None)
+            if not t:
+                return self.json({"ok": False, "error": "Punkt nicht gefunden."})
+            stake.update(target=t, check_t=time.time(), seconds=int(data.get("seconds") or 5))
+            self.json({"ok": True})
         elif url.path == "/api/gnss/reinit":
             reinit["t"] = time.time()
             self.json({"ok": True})
         elif url.path == "/api/survey/cancel":
             survey.update(measure_t=0, error="Messung abgebrochen.")
+            stake["check_t"] = 0
             self.json({"ok": True})
         elif url.path == "/api/ota/check":
             ota.update(state="checking", t=time.time())
