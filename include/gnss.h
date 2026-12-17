@@ -66,6 +66,10 @@ const char *fixQualityText(uint8_t q);
 // Gewünschte Ausgaberate (1..20 Hz). Wird nach dem Start geprüft und nur bei
 // Abweichung im LG290P gespeichert (mit anschließendem Neustart des Empfängers).
 void setRate(uint8_t hz);
+
+// Neu-Initialisierung: Warmstart-Befehl (PQTMHOT) an den LG290P. Die Positionslösung
+// einschließlich RTK-Mehrdeutigkeiten wird verworfen, Ephemeriden bleiben erhalten.
+void reinitialize();
 // Vom Empfänger gemeldete Rate (0 = noch unbekannt)
 float receiverRateHz();
 

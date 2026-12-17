@@ -81,11 +81,26 @@ def sd_status():
             "logTrack": config["logTrack"], "logNmea": config["logNmea"],
             "logTrackIntervalMs": config["logTrackIntervalMs"], "logAutoStart": config["logAutoStart"],
             "files": files if sim["sdcard"] else []}
-survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": ""}
+survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": "", "seconds": 10, "reinit": True}
+SIM_REINIT_S, SIM_FIX_S = 2, 6  # Simulierte Dauer: Lösung verwerfen, neuer FIX
+
+
+def survey_phase():
+    if not survey["measure_t"]:
+        return "idle", 0
+    t = time.time() - survey["measure_t"]
+    if survey["reinit"]:
+        if t < SIM_REINIT_S:
+            return "reinit", t
+        if t < SIM_REINIT_S + SIM_FIX_S:
+            return "waitfix", t - SIM_REINIT_S
+        t -= SIM_REINIT_S + SIM_FIX_S
+    return "observe", t
 
 
 def survey_status():
-    if survey["measure_t"] and time.time() - survey["measure_t"] >= 1:
+    phase, pt = survey_phase()
+    if phase == "observe" and pt >= survey["seconds"]:
         survey["measure_t"] = 0
         scen = sim["scenario"]
         if scen == "none" or not sim["receiver"]:
@@ -97,11 +112,15 @@ def survey_status():
             spread = {4: 0.008, 5: 0.15, 1: 1.5}[fix]
             survey["points"].append({"nr": n, "code": survey["code"], "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                                      "e": 513201.920 + random.uniform(-20, 20), "n": 5402837.608 + random.uniform(-20, 20),
-                                     "hNhn": 243.0 + random.uniform(-1, 1), "hEll": 291.1, "fix": fix, "epochs": 5,
+                                     "hNhn": 243.0 + random.uniform(-1, 1), "hEll": 291.1, "fix": fix, "epochs": survey["seconds"] * 5,
                                      "sdPos": spread * 100 * random.uniform(.3, 1), "sdH": spread * 150,
+                                     "seconds": survey["seconds"], **({"initS": SIM_FIX_S + SIM_REINIT_S} if survey["reinit"] else {}),
+                                     "fixTimeout": False,
                                      "hdop": 0.55, "pdop": 0.98, "vdop": 0.81})
             survey["error"] = ""
+    phase, pt = survey_phase()
     return {"active": survey["active"], "measuring": bool(survey["measure_t"]), "folder": survey["folder"],
+            "phase": phase, "phaseS": int(pt), "observeS": survey["seconds"],
             "error": survey["error"], "count": len(survey["points"]), "points": list(reversed(survey["points"]))}
 
 
@@ -372,7 +391,12 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/survey/point":
             if not survey["active"]:
                 return self.json({"ok": False, "error": "Erst eine Erhebung starten."})
-            survey.update(measure_t=time.time(), code=(json.loads(body or "{}").get("code") or "")[:40], error="")
+            data = json.loads(body or "{}")
+            survey.update(measure_t=time.time(), code=(data.get("code") or "")[:40], error="",
+                          seconds=max(1, min(600, int(data.get("seconds") or 10))), reinit=bool(data.get("reinit", True)))
+            self.json({"ok": True})
+        elif url.path == "/api/survey/cancel":
+            survey.update(measure_t=0, error="Messung abgebrochen.")
             self.json({"ok": True})
         elif url.path == "/api/ota/check":
             ota.update(state="checking", t=time.time())

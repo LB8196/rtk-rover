@@ -454,6 +454,11 @@ void loop() {
   cfgLoop();
 }
 
+void reinitialize() {
+  sendCommand("PQTMHOT");
+  LOGF("[GNSS] Neu-Initialisierung angefordert (Hot Start)");
+}
+
 void setRate(uint8_t hz) {
   if (hz == 0 || hz > 20) return;
   gWantIntervalMs = 1000 / hz;

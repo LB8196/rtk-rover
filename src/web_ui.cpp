@@ -419,6 +419,10 @@ void handleSurvey() {
   JsonDocument doc;
   doc["active"] = Survey::active();
   doc["measuring"] = Survey::measuring();
+  static const char *const PHASES[] = {"idle", "reinit", "waitfix", "observe"};
+  doc["phase"] = PHASES[(int)Survey::phase()];
+  doc["phaseS"] = Survey::phaseSeconds();
+  doc["observeS"] = Survey::observeSeconds();
   doc["folder"] = Survey::folder();
   doc["error"] = Survey::lastError();
   JsonArray pts = doc["points"].to<JsonArray>();
@@ -436,6 +440,9 @@ void handleSurvey() {
     o["hEll"] = serialized(String(p.hEll, 3));
     o["fix"] = p.fix;
     o["epochs"] = p.epochs;
+    o["seconds"] = p.seconds;
+    if (p.initS >= 0) o["initS"] = p.initS;
+    o["fixTimeout"] = p.fixTimeout;
     o["sdPos"] = serialized(String(p.sdPos * 100, 1));
     o["sdH"] = serialized(String(p.sdH * 100, 1));
     o["hdop"] = serialized(String(p.hdop, 2));
@@ -450,7 +457,11 @@ void handleSurveyAction(int action) {
   JsonDocument in, out;
   deserializeJson(in, server.arg("plain"));
   String err;
-  bool ok = action == 0 ? Survey::start(err) : action == 1 ? Survey::stop(err) : Survey::measure(in["code"] | "", err);
+  bool ok = true;
+  if (action == 0) ok = Survey::start(err);
+  else if (action == 1) ok = Survey::stop(err);
+  else if (action == 2) ok = Survey::measure(in["code"] | "", in["seconds"] | 10, in["reinit"] | true, err);
+  else Survey::cancel();
   out["ok"] = ok;
   if (!ok) out["error"] = err;
   sendJson(out);
@@ -496,6 +507,7 @@ void begin() {
   server.on("/api/survey/start", HTTP_POST, [] { handleSurveyAction(0); });
   server.on("/api/survey/stop", HTTP_POST, [] { handleSurveyAction(1); });
   server.on("/api/survey/point", HTTP_POST, [] { handleSurveyAction(2); });
+  server.on("/api/survey/cancel", HTTP_POST, [] { handleSurveyAction(3); });
   server.on("/api/ota/check", HTTP_POST, [] { handleOtaAction(false); });
   server.on("/api/ota/install", HTTP_POST, [] { handleOtaAction(true); });
   server.onNotFound(handleNotFound);
