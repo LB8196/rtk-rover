@@ -25,6 +25,13 @@ struct GstData {
   uint32_t receivedAt = 0;
 };
 
+// Geometriefaktoren aus GSA (Lage, 3D-Position, Höhe)
+struct DopData {
+  bool valid = false;
+  float pdop = 0, hdop = 0, vdop = 0;
+  uint32_t receivedAt = 0;
+};
+
 // Satelliten je System aus GSV
 struct SatSystemInfo {
   uint8_t inView = 0;
@@ -41,6 +48,7 @@ void loop();
 
 const GgaData &gga();
 const GstData &gst();
+const DopData &dop();
 const SatSystemInfo &satSystem(int index);
 const char *satSystemName(int index);
 // Letzte vollständige GGA-Zeile inkl. Prüfsumme und CRLF (für NTRIP/VRS).

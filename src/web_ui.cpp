@@ -438,6 +438,9 @@ void handleSurvey() {
     o["epochs"] = p.epochs;
     o["sdPos"] = serialized(String(p.sdPos * 100, 1));
     o["sdH"] = serialized(String(p.sdH * 100, 1));
+    o["hdop"] = serialized(String(p.hdop, 2));
+    if (!isnan(p.pdop)) o["pdop"] = serialized(String(p.pdop, 2));
+    if (!isnan(p.vdop)) o["vdop"] = serialized(String(p.vdop, 2));
   }
   doc["count"] = all.size();
   sendJson(doc);

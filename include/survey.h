@@ -23,6 +23,7 @@ struct Point {
   float sdPos = 0, sdH = 0;  // Streuung innerhalb der Sekunde (m)
   uint8_t sats = 0;
   float hdop = 0, diffAge = 0;
+  float pdop = NAN, vdop = NAN;  // aus GSA, NAN wenn der Empfänger keine liefert
 };
 
 bool start(String &err);

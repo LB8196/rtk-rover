@@ -27,7 +27,7 @@ uint16_t gN = 0, gNhnN = 0;
 // Summen der Abweichungen von der ersten Epoche (vermeidet Rundungsfehler bei UTM-Werten)
 double gE0, gN0, gH0, gSumE, gSumN, gSumE2, gSumN2, gSumH, gSumH2, gSumNhn, gSumLat, gSumLon;
 uint8_t gSats;
-float gHdop, gAge;
+float gHdop, gAge, gPdop, gVdop;
 
 // Rangfolge der Lösung: RTK FIX besser als FLOAT besser als DGNSS/GNSS
 int rank(uint8_t q) {
@@ -86,13 +86,18 @@ void finishMeasurement() {
   p.sats = gSats;
   p.hdop = gHdop;
   p.diffAge = gAge;
+  p.pdop = gPdop;
+  p.vdop = gVdop;
 
   char nhn[16] = "";
   if (!isnan(p.hNhn)) snprintf(nhn, sizeof(nhn), "%.3f", p.hNhn);
-  char row[320];
-  snprintf(row, sizeof(row), "%u,%s,%s,%.3f,%.3f,%s,%.3f,%.9f,%.9f,%s,%u,%.1f,%.1f,%u,%.2f,%.1f,%.3f\n", p.nr,
+  char pdop[12] = "", vdop[12] = "";
+  if (!isnan(p.pdop)) snprintf(pdop, sizeof(pdop), "%.2f", p.pdop);
+  if (!isnan(p.vdop)) snprintf(vdop, sizeof(vdop), "%.2f", p.vdop);
+  char row[340];
+  snprintf(row, sizeof(row), "%u,%s,%s,%.3f,%.3f,%s,%.3f,%.9f,%.9f,%s,%u,%.1f,%.1f,%u,%.2f,%s,%s,%.1f,%.3f\n", p.nr,
            csvField(p.code).c_str(), p.time.c_str(), p.east, p.north, nhn, p.hEll, p.lat, p.lon, fixCode(p.fix),
-           p.epochs, p.sdPos * 100, p.sdH * 100, p.sats, p.hdop, p.diffAge, h.pole);
+           p.epochs, p.sdPos * 100, p.sdH * 100, p.sats, p.hdop, pdop, vdop, p.diffAge, h.pole);
   if (!SdLogger::appendText(gFolder + "/" + FILE_NAME, row)) {
     gError = "Punkt konnte nicht auf die SD-Karte geschrieben werden.";
     LOGF("[Erhebung] %s", gError.c_str());
@@ -118,7 +123,7 @@ bool start(String &err) {
   String folder = "Erhebung_" + SdLogger::fileTimeTag();
   const char *header =
       "punkt,code,zeit,ostwert_utm32,nordwert_utm32,hoehe_nhn,hoehe_ell,breite,laenge,loesung,epochen,"
-      "streuung_lage_cm,streuung_hoehe_cm,satelliten,hdop,korrekturalter_s,stab_m\n";
+      "streuung_lage_cm,streuung_hoehe_cm,satelliten,hdop,pdop,vdop,korrekturalter_s,stab_m\n";
   if (!SdLogger::makeDir(folder) || !SdLogger::appendText(folder + "/" + FILE_NAME, header)) {
     err = "Ordner/Datei auf der SD-Karte konnte nicht angelegt werden.";
     return false;
@@ -193,6 +198,10 @@ void onEpoch() {
   gSats = g.satellites;
   gHdop = g.hdop;
   gAge = g.diffAge;
+  const DopData &d = Gnss::dop();
+  bool dopFresh = d.valid && millis() - d.receivedAt < 2000;
+  gPdop = dopFresh ? d.pdop : NAN;
+  gVdop = dopFresh ? d.vdop : NAN;
 }
 
 void loop() {

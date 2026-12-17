@@ -78,6 +78,7 @@ void parseGga(char *body) {
 }
 
 GstData gGst;
+DopData gDop;
 Gnss::EpochHandler gEpochHandler = nullptr;
 
 // Datum aus RMC (ddmmyy) als Tage seit 1970
@@ -119,6 +120,19 @@ void parseGst(char *body) {
   gGst.stdAlt = atof(f[8]);
   gGst.receivedAt = millis();
   gGst.valid = true;
+}
+
+void parseGsa(char *body) {
+  // $xxGSA,mode,fix,sv1..sv12,PDOP,HDOP,VDOP[,systemId] – der LG290P sendet je System eine GSA
+  // mit denselben DOP-Werten
+  char *f[20];
+  size_t n = splitFields(body, f, 20);
+  if (n < 18 || !*f[15] || !*f[17]) return;
+  gDop.pdop = atof(f[15]);
+  gDop.hdop = atof(f[16]);
+  gDop.vdop = atof(f[17]);
+  gDop.receivedAt = millis();
+  gDop.valid = true;
 }
 
 // Signalstärke je System aus GSV, gesammelt über eine Epoche
@@ -170,7 +184,7 @@ void publishSatEpoch() {
 // bei Änderungen im NVM speichern, Neustart nur wenn sich die Rate geändert hat.
 // So wird der Flash des LG290P nur beschrieben, wenn sich wirklich etwas ändert.
 // GST liefert die Standardabweichungen (Lage-/Höhenunsicherheit).
-enum class CfgStep { Idle, WaitData, ReadRate, WriteRate, ReadGst, WriteGst, SaveParams, Done };
+enum class CfgStep { Idle, WaitData, ReadRate, WriteRate, ReadGst, WriteGst, ReadGsa, WriteGsa, SaveParams, Done };
 CfgStep gCfgStep = CfgStep::Idle;
 uint16_t gWantIntervalMs = 0;
 uint16_t gReceiverIntervalMs = 0;  // zuletzt vom Empfänger gemeldet
@@ -179,6 +193,8 @@ uint8_t gCfgTries = 0;
 bool gCfgReplyOk = false;
 bool gCfgReplyErr = false;
 int gReceiverGstRate = -1;  // zuletzt gemeldete GST-Rate (-1 = unbekannt)
+int gReceiverGsaRate = -1;  // zuletzt gemeldete GSA-Rate (-1 = unbekannt)
+bool gGsaChanged = false;
 bool gRateChanged = false;
 bool gGstChanged = false;
 constexpr uint32_t CFG_REPLY_TIMEOUT_MS = 1500;
@@ -202,6 +218,8 @@ void cfgSend(CfgStep step) {
       break;
     case CfgStep::ReadGst: sendCommand("PQTMCFGMSGRATE,R,GST"); break;
     case CfgStep::WriteGst: sendCommand("PQTMCFGMSGRATE,W,GST,1"); break;  // GST in jeder Epoche
+    case CfgStep::ReadGsa: sendCommand("PQTMCFGMSGRATE,R,GSA"); break;
+    case CfgStep::WriteGsa: sendCommand("PQTMCFGMSGRATE,W,GSA,1"); break;  // GSA (PDOP/VDOP) in jeder Epoche
     case CfgStep::SaveParams: sendCommand("PQTMSAVEPAR"); break;
     default: return;
   }
@@ -220,6 +238,8 @@ void handleQuectelReply(char *body) {
   } else if (strncmp(body, "$PQTMCFGMSGRATE", 15) == 0) {
     const char *val = strstr(body, ",OK,GST,");
     if (val) gReceiverGstRate = atoi(val + 8);
+    val = strstr(body, ",OK,GSA,");
+    if (val) gReceiverGsaRate = atoi(val + 8);
   } else if (strncmp(body, "$PQTMSAVEPAR", 12) != 0) {
     return;  // andere PQTM-Meldungen ignorieren
   }
@@ -229,7 +249,7 @@ void handleQuectelReply(char *body) {
 
 // Nach den Prüfungen: nur speichern, wenn sich etwas geändert hat
 void cfgFinish() {
-  if (gRateChanged || gGstChanged) {
+  if (gRateChanged || gGstChanged || gGsaChanged) {
     cfgSend(CfgStep::SaveParams);
   } else {
     gCfgStep = CfgStep::Done;
@@ -237,6 +257,7 @@ void cfgFinish() {
 }
 
 bool cfgIsGstStep() { return gCfgStep == CfgStep::ReadGst || gCfgStep == CfgStep::WriteGst; }
+bool cfgIsGsaStep() { return gCfgStep == CfgStep::ReadGsa || gCfgStep == CfgStep::WriteGsa; }
 
 void cfgLoop() {
   switch (gCfgStep) {
@@ -258,6 +279,9 @@ void cfgLoop() {
   if (gCfgReplyErr) {
     if (cfgIsGstStep()) {
       LOGF("[GNSS] Empfaenger lehnt GST-Einstellung ab, Genauigkeit bleibt unbekannt.");
+      cfgSend(CfgStep::ReadGsa);
+    } else if (cfgIsGsaStep()) {
+      LOGF("[GNSS] Empfaenger lehnt GSA-Einstellung ab, PDOP/VDOP bleiben unbekannt.");
       cfgFinish();
     } else {
       LOGF("[GNSS] Empfaenger meldet Fehler bei der Konfiguration.");
@@ -286,7 +310,7 @@ void cfgLoop() {
       case CfgStep::ReadGst:
         if (gReceiverGstRate >= 1) {
           LOGF("[GNSS] GST (Genauigkeit) bereits eingeschaltet.");
-          cfgFinish();
+          cfgSend(CfgStep::ReadGsa);
         } else {
           LOGF("[GNSS] Schalte GST (Genauigkeit) ein.");
           cfgSend(CfgStep::WriteGst);
@@ -294,6 +318,19 @@ void cfgLoop() {
         break;
       case CfgStep::WriteGst:
         gGstChanged = true;
+        cfgSend(CfgStep::ReadGsa);
+        break;
+      case CfgStep::ReadGsa:
+        if (gReceiverGsaRate >= 1) {
+          LOGF("[GNSS] GSA (PDOP/VDOP) bereits eingeschaltet.");
+          cfgFinish();
+        } else {
+          LOGF("[GNSS] Schalte GSA (PDOP/VDOP) ein.");
+          cfgSend(CfgStep::WriteGsa);
+        }
+        break;
+      case CfgStep::WriteGsa:
+        gGsaChanged = true;
         cfgFinish();
         break;
       case CfgStep::SaveParams:
@@ -315,6 +352,10 @@ void cfgLoop() {
     if (++gCfgTries >= CFG_MAX_TRIES) {
       if (cfgIsGstStep()) {
         LOGF("[GNSS] Keine Antwort auf GST-Befehl, Genauigkeit bleibt unbekannt.");
+        gCfgTries = 0;
+        cfgSend(CfgStep::ReadGsa);
+      } else if (cfgIsGsaStep()) {
+        LOGF("[GNSS] Keine Antwort auf GSA-Befehl, PDOP/VDOP bleiben unbekannt.");
         gCfgTries = 0;
         cfgFinish();
       } else {
@@ -367,6 +408,9 @@ void handleLine() {
     } else if (strncmp(type, "GST", 3) == 0) {
       gLine[starPos] = '\0';
       parseGst(gLine);
+    } else if (strncmp(type, "GSA", 3) == 0) {
+      gLine[starPos] = '\0';
+      parseGsa(gLine);
     } else if (strncmp(type, "GSV", 3) == 0) {
       gLine[starPos] = '\0';
       parseGsv(gLine);
@@ -420,6 +464,7 @@ float receiverRateHz() { return gReceiverIntervalMs ? 1000.0f / gReceiverInterva
 
 const GgaData &gga() { return gGga; }
 const GstData &gst() { return gGst; }
+const DopData &dop() { return gDop; }
 const SatSystemInfo &satSystem(int index) { return gSysSnapshot[index]; }
 const char *satSystemName(int index) { return SYSTEM_NAMES[index]; }
 const String &lastGgaSentence() { return gLastGga; }

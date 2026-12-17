@@ -98,7 +98,8 @@ def survey_status():
             survey["points"].append({"nr": n, "code": survey["code"], "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                                      "e": 513201.920 + random.uniform(-20, 20), "n": 5402837.608 + random.uniform(-20, 20),
                                      "hNhn": 243.0 + random.uniform(-1, 1), "hEll": 291.1, "fix": fix, "epochs": 5,
-                                     "sdPos": spread * 100 * random.uniform(.3, 1), "sdH": spread * 150})
+                                     "sdPos": spread * 100 * random.uniform(.3, 1), "sdH": spread * 150,
+                                     "hdop": 0.55, "pdop": 0.98, "vdop": 0.81})
             survey["error"] = ""
     return {"active": survey["active"], "measuring": bool(survey["measure_t"]), "folder": survey["folder"],
             "error": survey["error"], "count": len(survey["points"]), "points": list(reversed(survey["points"]))}
