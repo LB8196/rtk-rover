@@ -5,7 +5,7 @@
 #pragma once
 
 #ifndef FW_VERSION
-#define FW_VERSION "0.6.10-dev"
+#define FW_VERSION "0.6.11-dev"
 #endif
 
 // GitHub-Repository mit den Releases (öffentlich) und Name der Firmware-Datei im Release
