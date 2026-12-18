@@ -174,11 +174,11 @@ void setup() {
   Serial.printf("Flash %.0f MB, PSRAM %.1f MB\n", ESP.getFlashChipSize() / 1048576.0,
                 ESP.getPsramSize() / 1048576.0);
 
-  StatusLed::begin();
   SysLog::begin();
   LOGF("[System] Start, Firmware v%s, Neustartgrund %d", FW_VERSION, (int)esp_reset_reason());
 
   Config::load();
+  StatusLed::begin();  // nach Config::load(), damit die eingestellte Helligkeit gilt
   Ota::begin();
   Config::print(Serial);
 

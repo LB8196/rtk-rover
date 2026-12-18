@@ -214,6 +214,7 @@ void handleGetConfig() {
   doc["antennaOffsetM"] = config.antennaOffsetM;
   doc["poleToApps"] = config.poleToApps;
   doc["heightMode"] = config.heightMode;
+  doc["ledBrightness"] = config.ledBrightness;
   sendJson(doc);
 }
 
@@ -255,6 +256,10 @@ void handlePostConfig() {
     config.antennaOffsetM = constrain(in["antennaOffsetM"].as<float>(), -1.0f, 1.0f);
   if (in["poleToApps"].is<bool>()) config.poleToApps = in["poleToApps"];
   if (in["heightMode"].is<uint8_t>()) config.heightMode = min<uint8_t>(in["heightMode"].as<uint8_t>(), 2);
+  if (in["ledBrightness"].is<int>()) {
+    int b = in["ledBrightness"].as<int>();
+    config.ledBrightness = b >= 88 ? 100 : b >= 63 ? 75 : b >= 38 ? 50 : b >= 13 ? 25 : 0;  // nur die fünf Stufen
+  }
 
   Config::save();
 
@@ -263,12 +268,14 @@ void handlePostConfig() {
   for (JsonPair kv : in.as<JsonObject>()) {
     const char *k = kv.key().c_str();
     if (strcmp(k, "poleHeightM") && strcmp(k, "antennaOffsetM") && strcmp(k, "poleToApps") &&
-        strcmp(k, "heightMode"))
+        strcmp(k, "heightMode") && strcmp(k, "ledBrightness"))
       restart = true;
   }
   if (restart) {
     LOGF("[Web] Konfiguration gespeichert, Neustart in 1 s.");
     gRestartAt = millis() + 1000;
+  } else if (in["ledBrightness"].is<int>()) {
+    LOGF("[Web] LED-Helligkeit %u %%", config.ledBrightness);
   } else {
     LOGF("[Web] Modus %s (Schalter), Stab %.3f m + Antenne %.3f m, an Apps %s, Hoehe: %s",
          config.ntripEnabled ? "RTK" : "Nur GNSS", config.poleHeightM, config.antennaOffsetM,

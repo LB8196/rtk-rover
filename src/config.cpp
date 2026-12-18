@@ -58,6 +58,7 @@ void load() {
   config.antennaOffsetM = prefs.getFloat("antOff", config.antennaOffsetM);
   config.poleToApps = prefs.getBool("poleApps", config.poleToApps);
   config.heightMode = prefs.getUChar("hMode", config.heightMode);
+  config.ledBrightness = prefs.getUChar("ledBri", config.ledBrightness);
   config.logTrack = prefs.getBool("logTrack", config.logTrack);
   config.logNmea = prefs.getBool("logNmea", config.logNmea);
   config.logTrackIntervalMs = prefs.getUInt("logTrkInt", config.logTrackIntervalMs);
@@ -93,6 +94,7 @@ void save() {
   prefs.putFloat("antOff", config.antennaOffsetM);
   prefs.putBool("poleApps", config.poleToApps);
   prefs.putUChar("hMode", config.heightMode);
+  prefs.putUChar("ledBri", config.ledBrightness);
   prefs.putBool("logTrack", config.logTrack);
   prefs.putBool("logNmea", config.logNmea);
   prefs.putUInt("logTrkInt", config.logTrackIntervalMs);

@@ -37,7 +37,7 @@ config = {
     "tcpPort": 9000, "bleEnabled": True,
 }
 
-config.update({"poleHeightM": 0.0, "antennaOffsetM": 0.0, "poleToApps": False, "heightMode": 1})
+config.update({"poleHeightM": 0.0, "antennaOffsetM": 0.0, "poleToApps": False, "heightMode": 1, "ledBrightness": 100})
 config.update({"logTrack": True, "logNmea": True, "logTrackIntervalMs": 0, "logAutoStart": False})
 
 # Steuerbar über /sim
@@ -390,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue  # leeres Passwort = unverändert
                 config[k] = v
             print("[Sim] Gespeichert:", {k: ("***" if "Password" in k else v) for k, v in data.items()})
-            live = {"poleHeightM", "antennaOffsetM", "poleToApps", "heightMode"}
+            live = {"poleHeightM", "antennaOffsetM", "poleToApps", "heightMode", "ledBrightness"}
             self.json({"ok": True, "restart": not set(data) <= live})
         elif url.path in ("/api/sd/start", "/api/sd/options"):
             try:

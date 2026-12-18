@@ -38,6 +38,8 @@ struct AppConfig {
   // Welche Höhe die Apps bekommen (QField/SW Maps mit Höhenkorrektur „keine“):
   // 0 = ellipsoidisch (ETRS89), 1 = NHN (DHHN2016 aus SAPOS), 2 = Geoidhöhe des Empfängers
   uint8_t  heightMode = 1;
+  // Helligkeit der Status-LEDs in Prozent: 100, 75, 50, 25 oder 0 (aus)
+  uint8_t  ledBrightness = 100;
 
   // SD-Aufzeichnung (das Systemprotokoll läuft immer, sobald eine Karte steckt)
   bool     logTrack = true;             // Positions-Track als CSV
