@@ -38,7 +38,8 @@ struct AppConfig {
   // Welche Höhe die Apps bekommen (QField/SW Maps mit Höhenkorrektur „keine“):
   // 0 = ellipsoidisch (ETRS89), 1 = NHN (DHHN2016 aus SAPOS), 2 = Geoidhöhe des Empfängers
   uint8_t  heightMode = 1;
-  // Helligkeit der Status-LEDs in Prozent: 100, 75, 50, 25 oder 0 (aus)
+  // (ledStep() rundet auf die nächste Stufe)
+  // Helligkeit der Status-LEDs in Prozent: 100, 75, 50, 10 (Nacht) oder 0 (aus)
   uint8_t  ledBrightness = 100;
 
   // SD-Aufzeichnung (das Systemprotokoll läuft immer, sobald eine Karte steckt)
@@ -56,6 +57,9 @@ inline float poleOffsetM() { return config.poleHeightM + config.antennaOffsetM; 
 
 // Kippschalter (main.cpp): -1 = nicht aktiv, 0 = offen (Nur GNSS), 1 = geschlossen (RTK)
 extern int8_t modeSwitchState;
+
+// Rundet auf eine der LED-Helligkeitsstufen 100/75/50/10/0 (ältere Einstellung 25 % wird zu 10 %)
+inline uint8_t ledStep(int b) { return b >= 88 ? 100 : b >= 63 ? 75 : b >= 30 ? 50 : b >= 5 ? 10 : 0; }
 
 namespace Config {
 // Lädt Standardwerte und überschreibt sie mit den im NVS gespeicherten.

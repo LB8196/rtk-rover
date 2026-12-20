@@ -257,8 +257,7 @@ void handlePostConfig() {
   if (in["poleToApps"].is<bool>()) config.poleToApps = in["poleToApps"];
   if (in["heightMode"].is<uint8_t>()) config.heightMode = min<uint8_t>(in["heightMode"].as<uint8_t>(), 2);
   if (in["ledBrightness"].is<int>()) {
-    int b = in["ledBrightness"].as<int>();
-    config.ledBrightness = b >= 88 ? 100 : b >= 63 ? 75 : b >= 38 ? 50 : b >= 13 ? 25 : 0;  // nur die fünf Stufen
+    config.ledBrightness = ledStep(in["ledBrightness"].as<int>());
   }
 
   Config::save();

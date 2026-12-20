@@ -36,17 +36,18 @@ bool alarmActive = false;
 bool blink(uint32_t now, uint32_t period) { return (now % period) < period / 2; }
 
 // Helligkeit per PWM (LEDC-Hardware im ESP32, keine Rechenlast). Das Auge empfindet Helligkeit
-// nicht linear, deshalb Gammakurve: 75 % -> Tastgrad 136/255, 50 % -> 56, 25 % -> 12.
+// nicht linear, deshalb Gammakurve: 75 % -> Tastgrad 547/1023, 50 % -> 223, 10 % -> 6.
+// 10 bit Auflösung, damit auch die Nachtstufe 10 % noch fein genug ist.
 constexpr uint32_t PWM_FREQ = 5000;
-constexpr uint8_t PWM_BITS = 8;
-uint8_t dutyFor(uint8_t percent) {
+constexpr uint8_t PWM_BITS = 10;
+uint16_t dutyFor(uint8_t percent) {
   if (percent == 0) return 0;
-  return (uint8_t)lroundf(255.0f * powf(percent / 100.0f, 2.2f));
+  return (uint16_t)max(1L, lroundf(1023.0f * powf(percent / 100.0f, 2.2f)));
 }
-uint8_t duty() { return dutyFor(config.ledBrightness); }
+uint16_t duty() { return dutyFor(config.ledBrightness); }
 
 void set(int pin, bool on) { ledcWrite(pin, on ? duty() : 0); }
-void setAll(bool on, uint8_t d) {
+void setAll(bool on, uint16_t d) {
   for (int pin : {PIN_LED_PWR, PIN_LED_FIX, PIN_LED_RTK, PIN_LED_SD}) ledcWrite(pin, on ? d : 0);
 }
 }  // namespace
@@ -55,7 +56,7 @@ void begin() {
   for (int pin : {PIN_LED_PWR, PIN_LED_FIX, PIN_LED_RTK, PIN_LED_SD}) ledcAttach(pin, PWM_FREQ, PWM_BITS);
   // Lampentest beim Start: alle vier LEDs blinken 3× gleichzeitig, damit eine defekte LED auffällt.
   // Mit der eingestellten Helligkeit, bei „aus“ mit 25 %, damit der Test sichtbar bleibt.
-  uint8_t d = config.ledBrightness ? duty() : dutyFor(25);
+  uint16_t d = config.ledBrightness ? duty() : dutyFor(25);
   for (int i = 0; i < 3; i++) {
     setAll(true, d);
     delay(250);
