@@ -376,7 +376,7 @@ void handleSdDownload() {
   String name = path.substring(path.lastIndexOf('/') + 1);
   server.sendHeader("Content-Disposition", "attachment; filename=\"" + name + "\"");
   server.setContentLength((size_t)size);
-  server.send(200, name.endsWith(".csv") ? "text/csv" : "text/plain", "");
+  server.send(200, name.endsWith(".csv") ? "text/csv" : name.endsWith(".geojson") ? "application/geo+json" : "text/plain", "");
   static uint8_t buf[4096];
   int n;
   while ((n = SdLogger::readChunk(buf, sizeof(buf))) > 0) {
@@ -407,7 +407,7 @@ void handleSdDeleteFile() {
     ok = SdLogger::deleteFile(path, err);
   }
   // Gelöschte Absteckdatei war geladen: Punktliste leeren
-  if (ok && !Stake::file().isEmpty() && path == String(Stake::FOLDER) + "/" + Stake::file() + ".csv") Stake::unload();
+  if (ok && !Stake::file().isEmpty() && path == String(Stake::FOLDER) + "/" + Stake::file()) Stake::unload();
   out["ok"] = ok;
   if (!ok) out["error"] = err;
   sendJson(out, ok ? 200 : 409);
@@ -457,7 +457,7 @@ void handleOtaAction(bool install) {
 void handleSurvey() {
   JsonDocument doc;
   doc["active"] = Survey::active();
-  doc["measuring"] = Survey::measuring() && !Survey::checking();
+  doc["measuring"] = Survey::measuring() && !Survey::measuringFree();
   static const char *const PHASES[] = {"idle", "observe"};
   doc["phase"] = PHASES[(int)Survey::phase()];
   doc["phaseS"] = Survey::phaseSeconds();
@@ -507,75 +507,111 @@ void handleSurveyAction(int action) {
 void handleStake() {
   JsonDocument doc;
   doc["file"] = Stake::file();
-  doc["count"] = Stake::points().size();
   std::vector<String> files;
   Stake::listFiles(files);
   JsonArray fa = doc["files"].to<JsonArray>();
   for (const String &f : files) fa.add(f);
-  doc["checking"] = Survey::checking();
-  doc["phaseS"] = Survey::phaseSeconds();
-  doc["observeS"] = Survey::observeSeconds();
-  doc["error"] = Survey::lastError();
-  const Survey::CheckResult &r = Survey::lastCheck();
-  if (r.valid) {
-    JsonObject l = doc["last"].to<JsonObject>();
-    l["nr"] = r.nr;
-    l["time"] = r.time;
-    l["dE"] = serialized(String(r.dE, 3));
-    l["dN"] = serialized(String(r.dN, 3));
-    if (!isnan(r.dH)) l["dH"] = serialized(String(r.dH, 3));
-    l["fix"] = r.fix;
-    l["seconds"] = r.seconds;
-    l["saved"] = r.saved;
-  }
   sendJson(doc);
-}
-
-// Punktliste als kompaktes Text-Format (spart Speicher gegenüber JSON): nr;code;e;n;h je Zeile
-void handleStakePoints() {
-  String out;
-  out.reserve(Stake::points().size() * 40 + 16);
-  for (const Stake::Target &t : Stake::points()) {
-    char row[140];
-    char h[16] = "";
-    if (!isnan(t.h)) snprintf(h, sizeof(h), "%.3f", t.h);
-    snprintf(row, sizeof(row), "%s;%s;%.3f;%.3f;%s\n", t.nr.c_str(), t.code.c_str(), t.e, t.n, h);
-    out += row;
-  }
-  server.sendHeader("Cache-Control", "no-store");
-  server.send(200, "text/plain; charset=utf-8", out);
 }
 
 void handleStakeAction(int action) {
   JsonDocument out;
   String err;
-  bool ok = false;
-  if (action == 0) {
-    ok = Stake::importCsv(server.arg("name"), server.arg("plain"), err);
-  } else if (action == 1) {
-    ok = Stake::load(server.arg("name"), err);
-  } else {
-    JsonDocument in;
-    deserializeJson(in, server.arg("plain"));
-    const Stake::Target *t = Stake::find(in["nr"] | "");
-    if (!t) {
-      err = "Punkt nicht gefunden.";
-    } else {
-      Survey::CheckTarget c;
-      c.file = Stake::file();
-      c.nr = t->nr;
-      c.code = t->code;
-      c.e = t->e;
-      c.n = t->n;
-      c.h = t->h;
-      ok = Survey::measureCheck(c, in["seconds"] | 5, err);
-    }
-  }
+  bool ok = action == 0 ? Stake::importGeoJson(server.arg("name"), server.arg("plain"), err)
+                        : Stake::select(server.arg("name"), err);
   out["ok"] = ok;
   if (!ok) out["error"] = err;
-  out["count"] = Stake::points().size();
   out["file"] = Stake::file();
   sendJson(out);
+}
+
+// Einzelmessung (Kontrollmessung beim Abstecken, Reiter Messen)
+void handleMeasure() {
+  JsonDocument doc;
+  doc["measuring"] = Survey::measuringFree();
+  doc["busy"] = Survey::measuring() && !Survey::measuringFree();  // Erhebung misst gerade
+  doc["phaseS"] = Survey::phaseSeconds();
+  doc["observeS"] = Survey::observeSeconds();
+  doc["error"] = Survey::lastError();
+  doc["id"] = Survey::freeId();
+  if (Survey::freeId()) {
+    const Survey::Point &p = Survey::freeResult();
+    JsonObject o = doc["p"].to<JsonObject>();
+    o["time"] = p.time;
+    o["e"] = serialized(String(p.east, 3));
+    o["n"] = serialized(String(p.north, 3));
+    if (!isnan(p.hNhn)) o["hNhn"] = serialized(String(p.hNhn, 3));
+    o["hEll"] = serialized(String(p.hEll, 3));
+    o["fix"] = p.fix;
+    o["epochs"] = p.epochs;
+    o["seconds"] = p.seconds;
+    o["sdPos"] = serialized(String(p.sdPos * 100, 1));
+    o["sdH"] = serialized(String(p.sdH * 100, 1));
+    o["sats"] = p.sats;
+    if (!isnan(p.pdop)) o["pdop"] = serialized(String(p.pdop, 2));
+  }
+  sendJson(doc);
+}
+
+void handleMeasureAction(bool start) {
+  JsonDocument out;
+  if (start) {
+    JsonDocument in;
+    deserializeJson(in, server.arg("plain"));
+    String err;
+    uint32_t id = 0;
+    bool ok = Survey::measureFree(in["seconds"] | 5, id, err);
+    out["ok"] = ok;
+    if (ok) out["id"] = id;
+    else out["error"] = err;
+  } else {
+    if (Survey::measuringFree()) Survey::cancel();
+    out["ok"] = true;
+  }
+  sendJson(out);
+}
+
+// Schreibt Text in RTK/Absteckung/ oder RTK/Messen/ (nur .csv, .geojson, .txt).
+// mode=append hängt an; mit header wird eine neue Datei mit dieser Kopfzeile begonnen. Hat eine
+// vorhandene Datei eine andere Kopfzeile (ältere Version), geht es in <Name>_2.csv usw. weiter.
+// mode=replace ersetzt die Datei.
+bool putPathAllowed(const String &p) {
+  int s = p.indexOf('/');
+  if (s < 0 || p.indexOf('/', s + 1) >= 0) return false;
+  String dir = p.substring(0, s), name = p.substring(s + 1);
+  if (dir != Stake::FOLDER && dir != "Messen") return false;
+  if (name.isEmpty() || name.length() > 80 || name.startsWith(".")) return false;
+  for (char c : name)
+    if (!isalnum((unsigned char)c) && c != '_' && c != '-' && c != '.') return false;
+  return name.endsWith(".csv") || name.endsWith(".geojson") || name.endsWith(".txt");
+}
+
+void handleSdPut() {
+  JsonDocument out;
+  String path = server.arg("path"), header = server.arg("header");
+  bool append = server.arg("mode") != "replace";
+  String text = server.arg("plain");
+  String err;
+  if (!putPathAllowed(path)) err = "Ungültiger Pfad.";
+  else if (!SdLogger::mounted()) err = "Keine SD-Karte.";
+  else if (text.length() > Stake::MAX_BYTES) err = "Zu groß.";
+  if (err.isEmpty()) {
+    SdLogger::makeDir(path.substring(0, path.indexOf('/')));
+    if (append && !header.isEmpty()) {
+      int dot = path.lastIndexOf('.');
+      String base = path.substring(0, dot), ext = path.substring(dot);
+      for (int i = 2; i < 10 && SdLogger::exists(path) && SdLogger::firstLine(path) != header; i++)
+        path = base + "_" + String(i) + ext;
+      if (!SdLogger::exists(path)) text = header + "\n" + text;
+    } else if (!append) {
+      SdLogger::removeFile(path);
+    }
+    if (!SdLogger::appendText(path, text)) err = "Schreiben auf die SD-Karte fehlgeschlagen.";
+  }
+  out["ok"] = err.isEmpty();
+  if (err.isEmpty()) out["path"] = path;
+  else out["error"] = err;
+  sendJson(out, err.isEmpty() ? 200 : 409);
 }
 
 void handleRestart() {
@@ -626,10 +662,12 @@ void begin() {
     sendJson(out);
   });
   server.on("/api/stake", HTTP_GET, handleStake);
-  server.on("/api/stake/points", HTTP_GET, handleStakePoints);
   server.on("/api/stake/import", HTTP_POST, [] { handleStakeAction(0); });
   server.on("/api/stake/load", HTTP_POST, [] { handleStakeAction(1); });
-  server.on("/api/stake/check", HTTP_POST, [] { handleStakeAction(2); });
+  server.on("/api/measure", HTTP_GET, handleMeasure);
+  server.on("/api/measure", HTTP_POST, [] { handleMeasureAction(true); });
+  server.on("/api/measure/cancel", HTTP_POST, [] { handleMeasureAction(false); });
+  server.on("/api/sd/put", HTTP_POST, handleSdPut);
   server.on("/api/survey/cancel", HTTP_POST, [] { handleSurveyAction(3); });
   server.on("/api/ota/check", HTTP_POST, [] { handleOtaAction(false); });
   server.on("/api/ota/install", HTTP_POST, [] { handleOtaAction(true); });

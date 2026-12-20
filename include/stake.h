@@ -1,6 +1,8 @@
-// Abstecken: Sollpunkte (UTM32) aus einer CSV vom Handy, gespeichert unter RTK/Absteckung/ auf der SD-Karte.
-// Die Führung (Richtung, Entfernung, Höhe) rechnet die Weboberfläche aus der aktuellen Position.
-// Kontrollmessungen laufen über Survey::measureCheck() und landen in <Datei>_kontrolle.csv.
+// Abstecken: Absteckdateien unter RTK/Absteckung/ auf der SD-Karte.
+// Standard ist GeoJSON in ETRS89/UTM32 (Punkte, Linien, Flächen); ältere CSV-Dateien bleiben ladbar.
+// Die Weboberfläche liest und normalisiert die Dateien, rechnet die Führung (Punkt, Linie, Station)
+// und schreibt Kontrollmessungen selbst (über /api/sd/put). Die Firmware verwaltet nur die Dateien
+// und merkt sich, welche gerade geladen ist.
 #pragma once
 
 #include <Arduino.h>
@@ -9,21 +11,15 @@
 namespace Stake {
 
 constexpr const char *FOLDER = "Absteckung";
-constexpr size_t MAX_POINTS = 3000;
+constexpr size_t MAX_BYTES = 2000000;
 
-struct Target {
-  String nr, code;
-  double e = 0, n = 0, h = NAN;  // h: NHN, NAN wenn nicht angegeben
-};
+// Speichert text als RTK/Absteckung/<name>.geojson (ersetzt eine gleichnamige Datei) und lädt sie.
+bool importGeoJson(const String &name, const String &text, String &err);
+// Wählt eine vorhandene Datei (Name mit Endung, z. B. "Testfeld.geojson").
+bool select(const String &file, String &err);
+void listFiles(std::vector<String> &out);  // Namen mit Endung, ohne Kontrolldateien
 
-// csv: bereits normalisiert von der Weboberfläche, Zeilen "nr,code,ost,nord,hoehe" (Kopfzeile erlaubt)
-bool importCsv(const String &name, const String &csv, String &err);
-bool load(const String &name, String &err);
-void listFiles(std::vector<String> &out);  // Namen ohne .csv
-
-const String &file();  // geladene Datei, leer = keine
-const std::vector<Target> &points();
-const Target *find(const String &nr);
-void unload();  // geladene Datei vergessen (z. B. nach dem Löschen)
+const String &file();  // geladene Datei mit Endung, leer = keine
+void unload();         // geladene Datei vergessen (z. B. nach dem Löschen)
 
 }  // namespace Stake

@@ -35,23 +35,14 @@ enum class Phase : uint8_t { Idle, Observe };
 bool measure(const String &code, uint16_t seconds, String &err);
 void cancel();
 
-// Kontrollmessung beim Abstecken: misst wie ein Erhebungspunkt (ohne laufende Erhebung) und
-// schreibt Soll, Ist und Abweichung nach RTK/Absteckung/<file>_kontrolle.csv.
-struct CheckTarget {
-  String file, nr, code;
-  double e = 0, n = 0, h = NAN;
-};
-struct CheckResult {
-  bool valid = false;
-  String nr, time;
-  double dE = 0, dN = 0, dH = NAN;  // Ist minus Soll (m)
-  uint8_t fix = 0;
-  uint16_t seconds = 0;
-  bool saved = false;
-};
-bool measureCheck(const CheckTarget &t, uint16_t seconds, String &err);
-bool checking();  // läuft gerade eine Kontrollmessung
-const CheckResult &lastCheck();
+// Einzelmessung ohne Erhebung (Kontrollmessung beim Abstecken, Reiter Messen): beobachtet und
+// mittelt wie ein Erhebungspunkt, speichert aber nichts. Die Weboberfläche holt das Ergebnis ab,
+// rechnet Abweichungen bzw. Flächen usw. selbst und schreibt bei Bedarf über /api/sd/put.
+// id: Nummer, die das Ergebnis tragen wird.
+bool measureFree(uint16_t seconds, uint32_t &id, String &err);
+bool measuringFree();      // läuft gerade eine Einzelmessung
+uint32_t freeId();         // Nummer der zuletzt fertigen Einzelmessung (0 = noch keine)
+const Point &freeResult();
 Phase phase();
 uint32_t phaseSeconds();   // Sekunden seit Beginn der aktuellen Phase
 uint16_t observeSeconds(); // eingestellte Beobachtungsdauer der laufenden Messung

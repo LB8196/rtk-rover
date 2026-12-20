@@ -15,6 +15,7 @@ import json
 import math
 import os
 import random
+import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -84,40 +85,45 @@ def sd_status():
 survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": "", "seconds": 10}
 reinit = {"t": 0}
 walk = {"e": 0.0, "n": 0.0}  # Versatz der simulierten Position (m), per /sim/walk
-stake = {"file": "", "files": {}, "check": None, "check_t": 0, "seconds": 5, "error": ""}
+stake = {"file": ""}
+store = {}  # Inhalte der von der Weboberfläche geschriebenen Dateien: "Ordner/Name" -> Text
+measure = {"t": 0, "seconds": 5, "id": 0, "p": None, "error": ""}
 
 
-def stake_parse(csv):
-    pts = []
-    for i, line in enumerate(csv.splitlines()):
-        f = (line.split(",") + [""] * 5)[:5]
-        try:
-            e, n = float(f[2]), float(f[3])
-        except ValueError:
-            if i == 0:
-                continue
-            raise
-        pts.append({"nr": f[0], "code": f[1], "e": e, "n": n, "h": float(f[4]) if f[4].strip() else None})
-    return pts
+def sd_write(path, text, append):
+    sess, _, name = path.partition("/")
+    store[path] = (store.get(path, "") + text) if append else text
+    sd["files"] = [f for f in sd["files"] if not (f["session"] == sess and f["name"] == name)]
+    sd["files"].append({"session": sess, "name": name, "size": len(store[path].encode())})
 
 
-def stake_status():
-    if stake["check_t"] and time.time() - stake["check_t"] >= stake["seconds"]:
-        stake["check_t"] = 0
-        t = stake["target"]
-        import random
-        de_, dn_ = walk["e"] + random.gauss(0, 0.004) - (t["e"] - 513201.920), walk["n"] + random.gauss(0, 0.004) - (t["n"] - 5402837.608)
-        stake["check"] = {"nr": t["nr"], "time": time.strftime("%Y-%m-%d %H:%M:%S"), "dE": round(de_, 3), "dN": round(dn_, 3),
-                          "fix": 4, "seconds": stake["seconds"], "saved": True}
-        if t["h"] is not None:
-            stake["check"]["dH"] = round(243.0 - t["h"], 3)
-    st = {"file": stake["file"], "count": len(stake["files"].get(stake["file"], [])), "files": sorted(stake["files"]),
-          "checking": bool(stake["check_t"]), "phaseS": int(time.time() - stake["check_t"]) if stake["check_t"] else 0,
-          "observeS": stake["seconds"], "error": stake["error"]}
-    if stake["check"]:
-        st["last"] = stake["check"]
+def stake_files():
+    return sorted(f["name"] for f in sd["files"] if f["session"] == "Absteckung"
+                  and f["name"].endswith((".geojson", ".csv")) and "_kontrolle" not in f["name"])
+
+
+def measure_status():
+    if measure["t"] and time.time() - measure["t"] >= measure["seconds"]:
+        measure["t"] = 0
+        g = status()["gnss"]
+        if g.get("utmE") is None:
+            measure["error"] = "Keine Position während der Messung, Punkt nicht gespeichert."
+        else:
+            measure["id"] += 1
+            h = g.get("height", {})
+            measure["p"] = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "e": g["utmE"], "n": g["utmN"],
+                            "hNhn": h.get("nhnGround"), "hEll": g["hEllGround"], "fix": g["fix"],
+                            "epochs": measure["seconds"] * 5, "seconds": measure["seconds"], "sdPos": 0.4,
+                            "sdH": 0.7, "sats": g["sats"], "pdop": g["pdop"]}
+            if measure["p"]["hNhn"] is None:
+                del measure["p"]["hNhn"]
+            measure["error"] = ""
+    st = {"measuring": bool(measure["t"]), "busy": False,
+          "phaseS": int(time.time() - measure["t"]) if measure["t"] else 0,
+          "observeS": measure["seconds"], "error": measure["error"], "id": measure["id"]}
+    if measure["p"]:
+        st["p"] = measure["p"]
     return st
-SIM_REINIT_S, SIM_FIX_S = 2, 6  # Simulierte Dauer: Lösung verwerfen, neuer FIX
 
 
 def reinit_status():
@@ -347,15 +353,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/ota":
             self.json(self.ota_status())
         elif path == "/api/stake":
-            self.json(stake_status())
-        elif path == "/api/stake/points":
-            pts = stake["files"].get(stake["file"], [])
-            body = "".join(f"{p['nr']};{p['code']};{p['e']:.3f};{p['n']:.3f};{'' if p['h'] is None else format(p['h'], '.3f')}\n" for p in pts).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.json({"file": stake["file"], "files": stake_files()})
+        elif path == "/api/measure":
+            self.json(measure_status())
         elif path == "/api/survey":
             self.json(survey_status())
         elif path == "/api/log":
@@ -366,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(name)}"')
             self.send_header("Content-Type", "text/plain")
             self.end_headers()
-            self.wfile.write(f"Simulierte Datei {name}\n".encode())
+            self.wfile.write(store[name].encode() if name in store else f"Simulierte Datei {name}\n".encode())
         elif path == "/sim":
             self.send(200, SIM_PAGE, "text/html; charset=utf-8")
         elif path == "/sim/state":
@@ -426,14 +426,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"ok": False, "error": "Datei gehört zur laufenden Erhebung."}, 409)
             before = len(sd["files"])
             sd["files"] = [f for f in sd["files"] if not (f["session"] == sess and f["name"] == name)]
-            if sess == "Absteckung" and name.endswith(".csv"):
-                stake["files"].pop(name[:-4], None)
-                if stake["file"] == name[:-4]:
-                    stake["file"] = ""
+            store.pop(rel, None)
+            if sess == "Absteckung" and stake["file"] == name:
+                stake["file"] = ""
             self.json({"ok": len(sd["files"]) < before} if len(sd["files"]) < before else {"ok": False, "error": "Datei nicht gefunden."})
         elif url.path == "/api/sd/delete":
             sess = parse_qs(url.query).get("session", [""])[0]
             sd["files"] = [f for f in sd["files"] if f["session"] != sess]
+            for k in [k for k in store if k.startswith(sess + "/")]:
+                del store[k]
+            if sess == "Absteckung":
+                stake["file"] = ""
             log(f"[SD] Aufzeichnung geloescht: {sess}")
             self.json({"ok": True})
         elif url.path == "/api/survey/start":
@@ -463,33 +466,50 @@ class Handler(BaseHTTPRequestHandler):
             walk["n"] = float(q.get("n", ["0"])[0])
             self.json({"ok": True})
         elif url.path == "/api/stake/import":
-            name = parse_qs(url.query).get("name", ["Absteckung"])[0]
-            try:
-                stake["files"][name] = stake_parse(body)
-            except ValueError:
-                return self.json({"ok": False, "error": "Ungültige Zeile."})
-            stake["file"] = name
-            sd["files"].append({"session": "Absteckung", "name": name + ".csv", "size": len(body)})
-            self.json({"ok": True, "count": len(stake["files"][name]), "file": name})
+            name = re.sub(r"[^A-Za-z0-9_-]", "_", parse_qs(url.query).get("name", ["Absteckung"])[0])[:40]
+            if '"features"' not in body:
+                return self.json({"ok": False, "error": "Keine gültige GeoJSON-Datei."})
+            sd_write(f"Absteckung/{name}.geojson", body, False)
+            stake["file"] = name + ".geojson"
+            self.json({"ok": True, "file": stake["file"]})
         elif url.path == "/api/stake/load":
             name = parse_qs(url.query).get("name", [""])[0]
-            if name not in stake["files"]:
+            if name not in stake_files():
                 return self.json({"ok": False, "error": "Datei nicht gefunden."})
             stake["file"] = name
             self.json({"ok": True, "file": name})
-        elif url.path == "/api/stake/check":
+        elif url.path == "/api/measure":
             data = json.loads(body or "{}")
-            t = next((p for p in stake["files"].get(stake["file"], []) if p["nr"] == data.get("nr")), None)
-            if not t:
-                return self.json({"ok": False, "error": "Punkt nicht gefunden."})
-            stake.update(target=t, check_t=time.time(), seconds=int(data.get("seconds") or 5))
+            if measure["t"] or survey["measure_t"]:
+                return self.json({"ok": False, "error": "Es läuft bereits eine Messung."})
+            measure.update(t=time.time(), seconds=max(1, min(600, int(data.get("seconds") or 5))), error="")
+            self.json({"ok": True, "id": measure["id"] + 1})
+        elif url.path == "/api/measure/cancel":
+            if measure["t"]:
+                measure.update(t=0, error="Messung abgebrochen.")
             self.json({"ok": True})
+        elif url.path == "/api/sd/put":
+            q = parse_qs(url.query)
+            path = q.get("path", [""])[0]
+            mode = q.get("mode", ["append"])[0]
+            header = q.get("header", [""])[0]
+            if not re.fullmatch(r"(Absteckung|Messen)/[A-Za-z0-9_\-][A-Za-z0-9_.\-]{0,79}\.(csv|geojson|txt)", path):
+                return self.json({"ok": False, "error": "Ungültiger Pfad."}, 409)
+            if mode != "replace" and header:
+                base, ext = path.rsplit(".", 1)
+                i = 2
+                while path in store and store[path].split("\n", 1)[0] != header and i < 10:
+                    path = f"{base}_{i}.{ext}"
+                    i += 1
+                if path not in store:
+                    body = header + "\n" + body
+            sd_write(path, body, mode != "replace")
+            self.json({"ok": True, "path": path})
         elif url.path == "/api/gnss/reinit":
             reinit["t"] = time.time()
             self.json({"ok": True})
         elif url.path == "/api/survey/cancel":
             survey.update(measure_t=0, error="Messung abgebrochen.")
-            stake["check_t"] = 0
             self.json({"ok": True})
         elif url.path == "/api/ota/check":
             ota.update(state="checking", t=time.time())

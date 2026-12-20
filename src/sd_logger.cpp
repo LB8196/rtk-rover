@@ -295,6 +295,20 @@ String fileTimeTag() { return timeTag(); }
 
 static bool safeRelPath(const String &p);
 
+String firstLine(const String &relPath) {
+  if (!gMounted || !safeRelPath(relPath)) return "";
+  FsFile f;
+  String path = String(ROOT) + "/" + relPath;
+  if (!f.open(path.c_str(), O_RDONLY)) return "";
+  String line;
+  int c;
+  while (line.length() < 1024 && (c = f.read()) >= 0 && c != '\n') {
+    if (c != '\r') line += (char)c;
+  }
+  f.close();
+  return line;
+}
+
 bool exists(const String &relPath) {
   if (!gMounted || !safeRelPath(relPath)) return false;
   return sd.exists((String(ROOT) + "/" + relPath).c_str());
