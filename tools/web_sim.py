@@ -108,6 +108,7 @@ def sd_status():
 survey = {"active": False, "folder": "", "count": 0, "next": 1, "pending": None, "measure_t": 0, "code": "",
           "error": "", "seconds": 10}
 reinit = {"t": 0}
+SIM_REINIT_S, SIM_FIX_S = 2, 6  # Simulierte Dauer: Lösung verwerfen, neuer FIX
 walk = {"e": 0.0, "n": 0.0}  # Versatz der simulierten Position (m), per /sim/walk
 stake = {"file": ""}
 store = {}  # Inhalte der von der Weboberfläche geschriebenen Dateien: "Ordner/Name" -> Text
