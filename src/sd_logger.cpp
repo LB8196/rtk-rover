@@ -326,6 +326,54 @@ bool makeDir(const String &relDir) {
   return sd.exists(path.c_str()) || sd.mkdir(path.c_str());
 }
 
+bool appendBytes(const String &relPath, const uint8_t *data, size_t len) {
+  if (!gMounted) return false;
+  String path = String(ROOT) + "/" + relPath;
+  FsFile f;
+  if (!f.open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND)) return false;
+  size_t n = f.write(data, len);
+  bool ok = n == len && f.sync();
+  f.close();
+  gStatus.bytesWritten += n;
+  return ok;
+}
+
+bool readText(const String &relPath, String &out, size_t maxBytes) {
+  out = "";
+  if (!gMounted || !safeRelPath(relPath)) return false;
+  String path = String(ROOT) + "/" + relPath;
+  FsFile f;
+  if (!f.open(path.c_str(), O_RDONLY)) return false;
+  uint64_t size = f.fileSize();
+  if (size > maxBytes || !out.reserve((size_t)size + 1)) {
+    f.close();
+    return false;
+  }
+  char buf[512];
+  int n;
+  while ((n = f.read(buf, sizeof(buf))) > 0) out.concat(buf, n);
+  f.close();
+  return out.length() == size;
+}
+
+bool replaceText(const String &relPath, const String &text) {
+  if (!gMounted || !safeRelPath(relPath)) return false;
+  String path = String(ROOT) + "/" + relPath, tmp = path + ".tmp";
+  sd.remove(tmp.c_str());
+  FsFile f;
+  if (!f.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC)) return false;
+  size_t n = f.write(reinterpret_cast<const uint8_t *>(text.c_str()), text.length());
+  bool ok = n == text.length() && f.sync();
+  f.close();
+  if (!ok) {
+    sd.remove(tmp.c_str());
+    return false;
+  }
+  gStatus.bytesWritten += n;
+  if (sd.exists(path.c_str()) && !sd.remove(path.c_str())) return false;
+  return sd.rename(tmp.c_str(), path.c_str());
+}
+
 bool appendText(const String &relPath, const String &text) {
   if (!gMounted) return false;
   String path = String(ROOT) + "/" + relPath;

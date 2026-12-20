@@ -63,6 +63,13 @@ void load() {
   config.logNmea = prefs.getBool("logNmea", config.logNmea);
   config.logTrackIntervalMs = prefs.getUInt("logTrkInt", config.logTrackIntervalMs);
   config.logAutoStart = prefs.getBool("logAuto", config.logAutoStart);
+  config.qFixOnly = prefs.getBool("qFix", config.qFixOnly);
+  config.qMaxPosCm = prefs.getFloat("qPos", config.qMaxPosCm);
+  config.qMaxHCm = prefs.getFloat("qH", config.qMaxHCm);
+  config.qMaxPdop = prefs.getFloat("qPdop", config.qMaxPdop);
+  config.qMaxAgeS = prefs.getFloat("qAge", config.qMaxAgeS);
+  config.elevMaskDeg = prefs.getFloat("elev", config.elevMaskDeg);
+  config.rawMode = min<uint8_t>(prefs.getUChar("rawMode", config.rawMode), 2);
   prefs.end();
 }
 
@@ -99,6 +106,13 @@ void save() {
   prefs.putBool("logNmea", config.logNmea);
   prefs.putUInt("logTrkInt", config.logTrackIntervalMs);
   prefs.putBool("logAuto", config.logAutoStart);
+  prefs.putBool("qFix", config.qFixOnly);
+  prefs.putFloat("qPos", config.qMaxPosCm);
+  prefs.putFloat("qH", config.qMaxHCm);
+  prefs.putFloat("qPdop", config.qMaxPdop);
+  prefs.putFloat("qAge", config.qMaxAgeS);
+  prefs.putFloat("elev", config.elevMaskDeg);
+  prefs.putUChar("rawMode", config.rawMode);
   prefs.end();
 }
 

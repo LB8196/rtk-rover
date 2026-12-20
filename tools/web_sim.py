@@ -40,10 +40,15 @@ config = {
 
 config.update({"poleHeightM": 0.0, "antennaOffsetM": 0.0, "poleToApps": False, "heightMode": 1, "ledBrightness": 100})
 config.update({"logTrack": True, "logNmea": True, "logTrackIntervalMs": 0, "logAutoStart": False})
+config.update({"qFixOnly": True, "qMaxPosCm": 2.0, "qMaxHCm": 3.0, "qMaxPdop": 6.0, "qMaxAgeS": 10.0,
+               "elevMaskDeg": 10.0, "rawMode": 0})
+LIVE_KEYS = {"poleHeightM", "antennaOffsetM", "poleToApps", "heightMode", "ledBrightness", "qFixOnly", "qMaxPosCm",
+             "qMaxHCm", "qMaxPdop", "qMaxAgeS", "elevMaskDeg", "rawMode"}
 
 # Steuerbar über /sim
 ota = {"state": "idle", "t": 0, "latest": "", "published": "", "notes": "", "size": 0, "progress": 0}
-sim = {"switch": 1, "scenario": "fix", "wifi": True, "receiver": True, "ble": 1, "tcp": 0, "sdcard": True}
+sim = {"switch": 1, "scenario": "fix", "wifi": True, "receiver": True, "ble": 1, "tcp": 0, "sdcard": True,
+       "age": 0, "spread": 0.4}
 
 # Simulierte SD-Karte
 sd = {"recording": False, "session": "", "started": 0.0, "rows": 0,
@@ -60,6 +65,24 @@ def log(text):
 
 log("[System] Start, Firmware v0.5 (Simulator)")
 log("[SD] Karte erkannt: exFAT, 63.9 GB, 63.2 GB frei")
+
+
+raw = {"t": 0, "file": ""}
+
+
+def raw_status():
+    mode = int(config["rawMode"])
+    if not mode or not sim["sdcard"]:
+        raw["file"] = ""
+        return {"mode": mode, "writing": False, "flowing": False, "file": "", "kb": 0,
+                "error": "Keine SD-Karte" if mode else ""}
+    writing = mode == 2 or bool(survey["measure_t"] or measure["t"])
+    folder = survey["folder"] if survey["active"] else "Rohdaten"
+    if writing and not raw["file"].startswith(folder + "/"):
+        raw["file"] = folder + "/rohdaten_" + time.strftime("%Y-%m-%d_%H%M%S") + ".rtcm3"
+        raw["t"] = time.time()
+    return {"mode": mode, "writing": writing, "flowing": True, "file": raw["file"],
+            "kb": int((time.time() - raw["t"]) * 4) if raw["file"] else 0, "error": ""}
 
 
 def pole_offset():
@@ -82,7 +105,8 @@ def sd_status():
             "logTrack": config["logTrack"], "logNmea": config["logNmea"],
             "logTrackIntervalMs": config["logTrackIntervalMs"], "logAutoStart": config["logAutoStart"],
             "files": files if sim["sdcard"] else []}
-survey = {"active": False, "folder": "", "points": [], "measure_t": 0, "code": "", "error": "", "seconds": 10}
+survey = {"active": False, "folder": "", "count": 0, "next": 1, "pending": None, "measure_t": 0, "code": "",
+          "error": "", "seconds": 10}
 reinit = {"t": 0}
 walk = {"e": 0.0, "n": 0.0}  # Versatz der simulierten Position (m), per /sim/walk
 stake = {"file": ""}
@@ -102,28 +126,166 @@ def stake_files():
                   and f["name"].endswith((".geojson", ".csv")) and "_kontrolle" not in f["name"])
 
 
+SURVEY_HEADER = ("punkt,code,zeit,ostwert_utm32,nordwert_utm32,hoehe_nhn,hoehe_ell,breite,laenge,loesung,dauer_s,"
+                 "epochen,streuung_lage_cm,streuung_hoehe_cm,satelliten,hdop,pdop,vdop,korrekturalter_s,stab_m,"
+                 "start_utc,ende_utc,methode,qualitaet,bemerkung,status")
+FIX_CODE = {4: "RTK FIX", 5: "RTK FLOAT", 2: "DGNSS", 1: "GNSS", 0: "keine"}
+
+
+def quality_issues(p):
+    q = []
+    if p["fix"] != 4 and (config["qFixOnly"] or p["fix"] != 5):
+        q.append("Lösung " + FIX_CODE.get(p["fix"], "?"))
+    if float(p["sdPos"]) > config["qMaxPosCm"]:
+        q.append(f"Lage {float(p['sdPos']):.1f} cm > {config['qMaxPosCm']:.1f} cm")
+    if float(p["sdH"]) > config["qMaxHCm"]:
+        q.append(f"Höhe {float(p['sdH']):.1f} cm > {config['qMaxHCm']:.1f} cm")
+    if p.get("pdop") is not None and float(p["pdop"]) > config["qMaxPdop"]:
+        q.append(f"PDOP {float(p['pdop']):.1f} > {config['qMaxPdop']:.1f}")
+    if float(p.get("age", 0)) > config["qMaxAgeS"]:
+        q.append(f"Korrekturalter {float(p['age']):.0f} s > {config['qMaxAgeS']:.0f} s")
+    return "; ".join(q)
+
+
+def sim_point(seconds, t0):
+    """Ergebnis einer Beobachtung an der aktuellen simulierten Position (wie die Firmware)."""
+    g = status()["gnss"]
+    if g.get("utmE") is None:
+        return None
+    h = g.get("height", {})
+    sp = float(sim["spread"]) * (1 if g["fix"] == 4 else 20 if g["fix"] == 5 else 150)
+    p = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tStart": time.strftime("%Y-%m-%d %H:%M:%S.000", time.gmtime(t0)),
+         "tEnd": time.strftime("%Y-%m-%d %H:%M:%S.000", time.gmtime()), "e": g["utmE"], "n": g["utmN"],
+         "hNhn": h.get("nhnGround"), "hEll": g["hEllGround"], "lat": g["lat"], "lon": g["lon"], "fix": g["fix"],
+         "epochs": seconds * 5, "seconds": seconds, "sdPos": round(sp, 1), "sdH": round(sp * 1.6, 1),
+         "sats": g["sats"], "hdop": g["hdop"], "pdop": g["pdop"], "vdop": round(g["pdop"] * 0.8, 2),
+         "age": max(float(g["age"]), float(sim["age"])), "pole": pole_offset()}
+    if p["hNhn"] is None:
+        del p["hNhn"]
+    p["qual"] = quality_issues(p)
+    return p
+
+
 def measure_status():
     if measure["t"] and time.time() - measure["t"] >= measure["seconds"]:
+        t0 = measure["t"]
         measure["t"] = 0
-        g = status()["gnss"]
-        if g.get("utmE") is None:
+        p = sim_point(measure["seconds"], t0)
+        if p is None:
             measure["error"] = "Keine Position während der Messung, Punkt nicht gespeichert."
         else:
             measure["id"] += 1
-            h = g.get("height", {})
-            measure["p"] = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "e": g["utmE"], "n": g["utmN"],
-                            "hNhn": h.get("nhnGround"), "hEll": g["hEllGround"], "fix": g["fix"],
-                            "epochs": measure["seconds"] * 5, "seconds": measure["seconds"], "sdPos": 0.4,
-                            "sdH": 0.7, "sats": g["sats"], "pdop": g["pdop"]}
-            if measure["p"]["hNhn"] is None:
-                del measure["p"]["hNhn"]
+            measure["p"] = p
             measure["error"] = ""
-    st = {"measuring": bool(measure["t"]), "busy": False,
+    st = {"measuring": bool(measure["t"]), "busy": bool(survey["measure_t"]),
           "phaseS": int(time.time() - measure["t"]) if measure["t"] else 0,
           "observeS": measure["seconds"], "error": measure["error"], "id": measure["id"]}
     if measure["p"]:
         st["p"] = measure["p"]
     return st
+
+
+def csv_clean(v):
+    return re.sub(r'[",\n\r]', " ", str(v if v is not None else "")).replace('"', "'").strip()
+
+
+def survey_row(p):
+    def n(v, d):
+        return "" if v is None else f"{float(v):.{d}f}"
+    return ",".join([csv_clean(p["nr"]), csv_clean(p.get("code", "")), p["time"], n(p["e"], 3), n(p["n"], 3),
+                     n(p.get("hNhn"), 3), n(p.get("hEll"), 3), n(p.get("lat", 0), 9), n(p.get("lon", 0), 9),
+                     FIX_CODE.get(p["fix"], "?"), str(p.get("seconds", 0)), str(p.get("epochs", 0)),
+                     n(p.get("sdPos", 0), 1), n(p.get("sdH", 0), 1), str(p.get("sats", 0)), n(p.get("hdop", 0), 2),
+                     n(p.get("pdop"), 2), n(p.get("vdop"), 2), n(p.get("age", 0), 1), n(p.get("pole", 0), 3),
+                     p.get("tStart", ""), p.get("tEnd", ""), csv_clean(p.get("methode", "")),
+                     csv_clean(p.get("qual", "")), csv_clean(p.get("note", "")), ""]) + "\n"
+
+
+def survey_write(p):
+    p["nr"] = str(survey["next"])
+    sd_write(survey["folder"] + "/punkte.csv", survey_row(p), True)
+    survey["next"] += 1
+    survey["count"] += 1
+
+
+def survey_edit(data):
+    folder = data.get("folder", "")
+    path = folder + "/punkte.csv"
+    if not folder.startswith("Erhebung_") or path not in store:
+        return "Datei kann nicht gelesen werden."
+    lines = [l for l in store[path].split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    row = int(data.get("row") or 0)
+    if row < 1 or row >= len(lines):
+        return "Punkt nicht gefunden, bitte Liste neu laden."
+    hdr = lines[0].split(",")
+    ext = False
+    for w in SURVEY_HEADER.split(","):
+        if w not in hdr:
+            hdr.append(w)
+            ext = True
+    f = lines[row].split(",")
+    if f[hdr.index("zeit")] != data.get("time"):
+        return "Die Tabelle hat sich geändert, bitte Liste neu laden."
+    f += [""] * (len(hdr) - len(f))
+    log_rows = []
+
+    def setf(name, v):
+        c = hdr.index(name)
+        v = csv_clean(v)
+        if f[c] != v:
+            log_rows.append(f"{name},{f[c]},{v}")
+            f[c] = v
+    act = data.get("action")
+    nr_old = f[0]
+    if act == "set":
+        if "nr" in data:
+            if not csv_clean(data["nr"]):
+                return "Die Punktnummer darf nicht leer sein."
+            setf("punkt", data["nr"])
+        for k, col in (("code", "code"), ("note", "bemerkung"), ("methode", "methode")):
+            if k in data:
+                setf(col, data[k])
+        if "pole" in data:
+            cs = hdr.index("stab_m")
+            old = float(f[cs] or 0)
+            new = min(10.0, max(0.0, float(data["pole"])))
+            if abs(old - new) > 0.0005:
+                for hc in ("hoehe_nhn", "hoehe_ell"):
+                    c = hdr.index(hc)
+                    if f[c]:
+                        setf(hc, f"{float(f[c]) + old - new:.3f}")
+                setf("stab_m", f"{new:.3f}")
+    elif act == "delete":
+        setf("status", "geloescht")
+    elif act == "restore":
+        setf("status", "")
+    elif act == "purge":
+        if f[hdr.index("status")] != "geloescht":
+            return "Nur als gelöscht markierte Punkte können endgültig gelöscht werden."
+        log_rows.append("zeile,endgueltig geloescht," + ";".join(f)[:200])
+    else:
+        return "Unbekannte Aktion."
+    if not log_rows and not ext:
+        return ""
+    out = [",".join(hdr)]
+    for i, l in enumerate(lines[1:], 1):
+        if i == row:
+            if act != "purge":
+                out.append(",".join(f))
+            continue
+        o = l.split(",")
+        out.append(",".join(o + [""] * (len(hdr) - len(o))))
+    sd_write(path, "\n".join(out) + "\n", False)
+    if act == "purge" and survey["active"] and folder == survey["folder"]:
+        survey["count"] -= 1
+    lp = folder + "/aenderungen.csv"
+    txt = "".join(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{row},{nr_old},{l}\n" for l in log_rows)
+    if lp not in store:
+        txt = "zeit,zeile,punkt,feld,alt,neu\n" + txt
+    sd_write(lp, txt, True)
+    return ""
 
 
 def reinit_status():
@@ -145,26 +307,48 @@ def survey_phase():
 def survey_status():
     phase, pt = survey_phase()
     if phase == "observe" and pt >= survey["seconds"]:
+        t0 = survey["measure_t"]
         survey["measure_t"] = 0
-        scen = sim["scenario"]
-        if scen == "none" or not sim["receiver"]:
+        p = sim_point(survey["seconds"], t0)
+        if p is None:
             survey["error"] = "Keine Position während der Messung, Punkt nicht gespeichert."
         else:
-            import random
-            n = len(survey["points"]) + 1
-            fix = {"fix": 4, "float": 5, "single": 1}[scen]
-            spread = {4: 0.008, 5: 0.15, 1: 1.5}[fix]
-            survey["points"].append({"nr": n, "code": survey["code"], "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                     "e": 513201.920 + random.uniform(-20, 20), "n": 5402837.608 + random.uniform(-20, 20),
-                                     "hNhn": 243.0 + random.uniform(-1, 1), "hEll": 291.1, "fix": fix, "epochs": survey["seconds"] * 5,
-                                     "sdPos": spread * 100 * random.uniform(.3, 1), "sdH": spread * 150,
-                                     "seconds": survey["seconds"],
-                                     "hdop": 0.55, "pdop": 0.98, "vdop": 0.81})
+            p["code"] = survey["code"]
             survey["error"] = ""
+            if p["qual"]:
+                survey["pending"] = p
+            else:
+                survey_write(p)
     phase, pt = survey_phase()
-    return {"active": survey["active"], "measuring": bool(survey["measure_t"]), "folder": survey["folder"],
-            "phase": phase, "phaseS": int(pt), "observeS": survey["seconds"],
-            "error": survey["error"], "count": len(survey["points"]), "points": list(reversed(survey["points"]))}
+    st = {"active": survey["active"], "measuring": bool(survey["measure_t"]), "folder": survey["folder"],
+          "phase": phase, "phaseS": int(pt), "observeS": survey["seconds"],
+          "error": survey["error"], "count": survey["count"], "nextNr": survey["next"]}
+    if survey["pending"]:
+        st["pending"] = survey["pending"]
+    return st
+
+
+SYS_BANDS = ["L1,L2,L5", "G1,G2", "E1,E5a,E5b,E6", "B1I,B1C,B2I,B2a,B2b,B3I", "L1,L2,L5", "L5"]
+
+
+def sats_status():
+    rnd = random.Random(int(time.time() / 30))
+    out = []
+    if sim["receiver"] and sim["scenario"] != "none":
+        for sys, n, bands in ((0, 11, (0, 1, 2)), (2, 9, (0, 1, 2, 3)), (3, 12, (0, 1, 3, 5)), (1, 7, (0, 1))):
+            for k in range(n):
+                prn = (k * 3 + 2) % 32 + 1 + (64 if sys == 1 else 0)
+                el = rnd.randint(3, 85)
+                az = rnd.randint(0, 359)
+                shade = 160 <= az <= 230 and el < 35  # Haus im Süden
+                base = 25 + el * 0.25 + rnd.uniform(-2, 2) - (12 if shade else 0)
+                cn = [0] * 6
+                for b in bands:
+                    v = base - (0 if b == 0 else rnd.uniform(1, 4)) - (8 if shade and b > 0 else 0)
+                    cn[b] = 0 if (shade and b > 0 and rnd.random() < 0.5) else max(10, int(v + random.uniform(-1, 1)))
+                out.append([sys, prn, el, az, 1 if el >= config["elevMaskDeg"] and cn[0] > 20 else 0, cn])
+    return {"bands": SYS_BANDS, "systems": ["GPS", "GLONASS", "Galileo", "BeiDou", "QZSS", "NavIC"], "sats": out,
+            "mask": config["elevMaskDeg"]}
 
 
 counters = {"rtcm": 0, "sentences": 0, "last": time.time()}
@@ -206,6 +390,8 @@ def status():
     sats = {4: 34, 5: 31, 1: 24, 0: 0}[fix]
     hdop = {4: 0.62, 5: 0.7, 1: 0.9, 0: 99.0}[fix]
     age = round(0.8 + random.random() * 0.6, 1) if streaming else 0
+    if streaming and sim["age"]:
+        age = float(sim["age"])
     utc = time.strftime("%H%M%S", time.gmtime()) + f".{int((now % 1) * 100):02d}"
     la, ns = to_nmea(lat, True)
     lo, ew = to_nmea(lon, False)
@@ -275,7 +461,10 @@ def status():
                   "host": config["ntripHost"], "mount": config["ntripMountpoint"], "bytes": counters["rtcm"],
                   "rtcmTypes": "1005:12 1006:12 1033:12 1074:60 1084:60 1094:60 1124:60 1230:12" if streaming else "",
                   "rtcmMessages": 288 if streaming else 0, "transform": streaming,
-                  "reconnects": 0, "error": ""},
+                  "reconnects": 0, "error": "",
+                  "sinceData": int(sim["age"] * 1000) if sim["age"] else (300 if streaming else -1)},
+        "raw": raw_status(),
+        "qMaxAgeS": config["qMaxAgeS"],
         "rtkMode": config["ntripEnabled"],
         "switchState": sim["switch"],
         "apps": {"tcp": sim["tcp"] if wifi_ok else 0, "ble": sim["ble"] if config["bleEnabled"] else 0,
@@ -302,7 +491,7 @@ button.on{background:#a6e873;color:#152216}h2{font-size:15px;margin:18px 0 6px}<
 <h1>Simulator-Steuerung</h1><p>Hier stellst du ein, was der simulierte Rover meldet. Die Weboberfläche: <a href="/" target="_blank">öffnen</a></p>
 <div id=c></div><script>
 const groups={scenario:[['fix','RTK Fix'],['float','RTK Float'],['single','GNSS Single'],['none','Kein Fix']],wifi:[[true,'WLAN verbunden'],[false,'WLAN weg']],
-switch:[[1,'Schalter zu (RTK)'],[0,'Schalter offen (GNSS)']],receiver:[[true,'LG290P sendet'],[false,'LG290P stumm']],sdcard:[[true,'SD-Karte steckt'],[false,'keine SD-Karte']],ble:[[0,'0 BLE'],[1,'1 BLE']],tcp:[[0,'0 TCP'],[1,'1 TCP']]};
+switch:[[1,'Schalter zu (RTK)'],[0,'Schalter offen (GNSS)']],receiver:[[true,'LG290P sendet'],[false,'LG290P stumm']],sdcard:[[true,'SD-Karte steckt'],[false,'keine SD-Karte']],ble:[[0,'0 BLE'],[1,'1 BLE']],tcp:[[0,'0 TCP'],[1,'1 TCP']],age:[[0,'Korrekturen normal'],[7,'Korrekturalter 7 s'],[15,'Korrekturalter 15 s']],spread:[[0.4,'Streuung 0,4 cm'],[3,'Streuung 3 cm']]};
 async function draw(){const s=await (await fetch('/sim/state')).json();c.innerHTML=Object.entries(groups).map(([k,opts])=>'<h2>'+k+'</h2>'+opts.map(([v,l])=>
 `<button class="${s[k]===v?'on':''}" onclick='set("${k}",${JSON.stringify(v)})'>${l}</button>`).join('')).join('')}
 async function set(k,v){await fetch('/sim/set?'+k+'='+encodeURIComponent(JSON.stringify(v)),{method:'POST'});draw()}draw()</script>"""
@@ -358,6 +547,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(measure_status())
         elif path == "/api/survey":
             self.json(survey_status())
+        elif path == "/api/sats":
+            self.json(sats_status())
         elif path == "/api/log":
             self.json({"lines": logs})
         elif path == "/api/sd/download":
@@ -390,8 +581,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue  # leeres Passwort = unverändert
                 config[k] = v
             print("[Sim] Gespeichert:", {k: ("***" if "Password" in k else v) for k, v in data.items()})
-            live = {"poleHeightM", "antennaOffsetM", "poleToApps", "heightMode", "ledBrightness"}
-            self.json({"ok": True, "restart": not set(data) <= live})
+            self.json({"ok": True, "restart": not set(data) <= LIVE_KEYS})
         elif url.path in ("/api/sd/start", "/api/sd/options"):
             try:
                 data = json.loads(body or "{}")
@@ -444,18 +634,45 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"ok": False, "error": "Es läuft bereits eine Erhebung."})
             if not sim["sdcard"]:
                 return self.json({"ok": False, "error": "Keine SD-Karte."})
-            survey.update(active=True, folder="Erhebung_" + time.strftime("%Y-%m-%d_%H%M%S"), points=[], error="")
-            sd["files"].append({"session": survey["folder"], "name": "punkte.csv", "size": 180})
+            survey.update(active=True, folder="Erhebung_" + time.strftime("%Y-%m-%d_%H%M%S"), count=0, next=1,
+                          pending=None, error="")
+            sd_write(survey["folder"] + "/punkte.csv", SURVEY_HEADER + "\n", False)
             self.json({"ok": True})
         elif url.path == "/api/survey/stop":
             survey_status()
             if survey["measure_t"]:
                 return self.json({"ok": False, "error": "Bitte warten, Punkt wird gerade gemessen."})
+            if survey["pending"]:
+                return self.json({"ok": False, "error": "Erst über den Punkt außerhalb der Toleranz entscheiden."})
             survey["active"] = False
             self.json({"ok": True})
+        elif url.path == "/api/survey/pending":
+            data = json.loads(body or "{}")
+            if not survey["pending"]:
+                return self.json({"ok": False, "error": "Kein Punkt wartet auf eine Entscheidung."}, 409)
+            if data.get("save"):
+                survey_write(survey["pending"])
+            survey["pending"] = None
+            self.json({"ok": True})
+        elif url.path == "/api/survey/add":
+            data = json.loads(body or "{}")
+            if not survey["active"]:
+                return self.json({"ok": False, "error": "Keine Erhebung aktiv."}, 409)
+            p = {k: data.get(k) for k in ("code", "e", "n", "hNhn", "hEll", "lat", "lon", "fix", "sdPos", "sdH", "sats",
+                                          "pdop", "age", "pole", "methode", "qual", "note")}
+            p.update(time=time.strftime("%Y-%m-%d %H:%M:%S"), seconds=0, epochs=0, hdop=0)
+            for k in ("fix", "sats"):
+                p[k] = int(p[k] or 0)
+            survey_write(p)
+            self.json({"ok": True, "nr": p["nr"]})
+        elif url.path == "/api/survey/edit":
+            err = survey_edit(json.loads(body or "{}"))
+            self.json({"ok": not err, "error": err} if err else {"ok": True}, 409 if err else 200)
         elif url.path == "/api/survey/point":
             if not survey["active"]:
                 return self.json({"ok": False, "error": "Erst eine Erhebung starten."})
+            if survey["pending"]:
+                return self.json({"ok": False, "error": "Erst über den letzten Punkt (außerhalb der Toleranz) entscheiden."})
             data = json.loads(body or "{}")
             survey.update(measure_t=time.time(), code=(data.get("code") or "")[:40], error="",
                           seconds=max(1, min(600, int(data.get("seconds") or 10))))

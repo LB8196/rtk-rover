@@ -41,6 +41,21 @@ struct SatSystemInfo {
 
 namespace Gnss {
 constexpr int SAT_SYSTEMS = 6;  // GPS, GLONASS, Galileo, BeiDou, QZSS, NavIC
+constexpr int SAT_BANDS = 6;    // Frequenzbänder je Satellit (Reihenfolge je System, siehe bandNames)
+
+// Einzelner Satellit aus GSV (Richtung, Höhe, C/N0 je Band) und GSA (in der Lösung verwendet)
+struct SatInfo {
+  uint8_t sys = 0;     // Index wie satSystemName
+  uint8_t prn = 0;     // NMEA-Nummer
+  int8_t elev = -1;    // Grad über dem Horizont (-1 = unbekannt)
+  int16_t az = -1;     // Grad (-1 = unbekannt)
+  uint8_t cn0[SAT_BANDS] = {0};  // dB-Hz, 0 = Band nicht empfangen
+  bool used = false;
+};
+// Kopiert die Satelliten der letzten Epoche, liefert die Anzahl
+size_t satellites(SatInfo *out, size_t max);
+// Bandnamen eines Systems, durch Komma getrennt, z. B. "L1,L2,L5"
+const char *bandNames(int sys);
 
 void begin(uint32_t baud, int rxPin, int txPin);
 // Regelmäßig aus loop() aufrufen: liest alle verfügbaren Bytes.
@@ -53,6 +68,19 @@ const SatSystemInfo &satSystem(int index);
 const char *satSystemName(int index);
 // Letzte vollständige GGA-Zeile inkl. Prüfsumme und CRLF (für NTRIP/VRS).
 const String &lastGgaSentence();
+
+// Rohdaten (RTCM3 MSM7 + Ephemeriden) für PPK: Ausgabe des Empfängers ein-/ausschalten.
+// Die Ausgabe wird überwacht und bei Bedarf erneut eingeschaltet (z. B. nach Neustart des Empfängers).
+void setRawOutput(bool on);
+bool rawOutput();             // gewünscht
+bool rawFlowing();            // in den letzten 3 s RTCM-Daten vom Empfänger
+using RawHandler = void (*)(const uint8_t *frame, size_t len);
+void onRawFrame(RawHandler handler);  // vollständige RTCM3-Nachricht inkl. Kopf und CRC
+uint32_t rawFrames();
+
+// Elevationsmaske (Grad) im Empfänger setzen und speichern
+void setElevationMask(float deg);
+float receiverElevationMask();  // vom Empfänger gemeldet, NAN = unbekannt
 
 // RTCM-Korrekturen an den Empfänger weitergeben.
 size_t writeCorrections(const uint8_t *data, size_t len);

@@ -51,6 +51,10 @@ bool mounted();    // Karte eingelegt und lesbar
 String fileTimeTag();  // Zeitstempel für Ordner-/Dateinamen (deutsche Zeit)
 bool makeDir(const String &relDir);
 bool appendText(const String &relPath, const String &text);
+bool appendBytes(const String &relPath, const uint8_t *data, size_t len);
+// Ganze Textdatei lesen (höchstens maxBytes) bzw. sicher ersetzen (erst .tmp schreiben, dann umbenennen)
+bool readText(const String &relPath, String &out, size_t maxBytes = 2000000);
+bool replaceText(const String &relPath, const String &text);
 bool removeFile(const String &relPath);
 bool exists(const String &relPath);
 // Erste Zeile einer Datei (ohne Zeilenende), leer wenn nicht vorhanden

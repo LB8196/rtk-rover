@@ -124,11 +124,25 @@ void parseGst(char *body) {
   gGst.valid = true;
 }
 
+// In der Lösung verwendete Satelliten (aus GSA), gesammelt über eine Epoche
+struct UsedSat {
+  uint8_t sys, prn;
+};
+constexpr size_t MAX_USED = 80;
+UsedSat gUsedAcc[MAX_USED], gUsedSnap[MAX_USED];
+size_t gUsedAccN = 0, gUsedSnapN = 0;
+
 void parseGsa(char *body) {
   // $xxGSA,mode,fix,sv1..sv12,PDOP,HDOP,VDOP[,systemId] – der LG290P sendet je System eine GSA
   // mit denselben DOP-Werten
   char *f[20];
   size_t n = splitFields(body, f, 20);
+  if (n >= 19) {
+    int sys = atoi(f[18]) - 1;  // System-ID 1..6
+    if (sys >= 0 && sys < Gnss::SAT_SYSTEMS)
+      for (int i = 3; i <= 14; i++)
+        if (*f[i] && gUsedAccN < MAX_USED) gUsedAcc[gUsedAccN++] = {(uint8_t)sys, (uint8_t)atoi(f[i])};
+  }
   if (n < 18 || !*f[15] || !*f[17]) return;
   gDop.pdop = atof(f[15]);
   gDop.hdop = atof(f[16]);
@@ -152,6 +166,38 @@ int systemIndex(const char *talker) {
   return -1;
 }
 
+// Satelliten je Epoche
+constexpr size_t MAX_SATS = 120;
+Gnss::SatInfo gSatAcc[MAX_SATS], gSatSnap[MAX_SATS];
+size_t gSatAccN = 0, gSatSnapN = 0;
+const char *const BAND_NAMES[Gnss::SAT_SYSTEMS] = {"L1,L2,L5", "G1,G2", "E1,E5a,E5b,E6", "B1I,B1C,B2I,B2a,B2b,B3I",
+                                                   "L1,L2,L5", "L5"};
+
+// NMEA-Signal-ID (LG290P, NMEA 4.11) auf Bandspalte abbilden, -1 = unbekannt
+int bandSlot(int sys, char sig) {
+  switch (sys) {
+    case 0:
+    case 4: return sig == '1' ? 0 : sig == '6' ? 1 : sig == '8' ? 2 : -1;  // GPS, QZSS: L1 C/A, L2C, L5-Q
+    case 1: return sig == '1' ? 0 : sig == '3' ? 1 : -1;                   // GLONASS G1, G2
+    case 2: return sig == '7' ? 0 : sig == '1' ? 1 : sig == '2' ? 2 : sig == '5' ? 3 : -1;  // E1, E5a, E5b, E6
+    case 3:
+      return sig == '1' ? 0 : sig == '3' ? 1 : sig == 'B' ? 2 : sig == '5' ? 3 : sig == '6' ? 4 : sig == '8' ? 5 : -1;
+    case 5: return sig == '1' ? 0 : -1;  // NavIC L5
+    default: return -1;
+  }
+}
+
+Gnss::SatInfo *satSlot(int sys, int prn) {
+  for (size_t i = 0; i < gSatAccN; i++)
+    if (gSatAcc[i].sys == sys && gSatAcc[i].prn == prn) return &gSatAcc[i];
+  if (gSatAccN >= MAX_SATS) return nullptr;
+  Gnss::SatInfo &s = gSatAcc[gSatAccN++];
+  s = Gnss::SatInfo();
+  s.sys = sys;
+  s.prn = prn;
+  return &s;
+}
+
 void parseGsv(char *body) {
   // $xxGSV,numMsg,msgNum,satsInView,{prn,elev,az,snr}x1..4[,signalId]
   int sys = systemIndex(body + 1);
@@ -162,15 +208,33 @@ void parseGsv(char *body) {
   SatSystemInfo &acc = gSysAcc[sys];
   uint8_t inView = (uint8_t)atoi(f[3]);
   if (inView > acc.inView) acc.inView = inView;
-  for (size_t i = 4; i + 3 < n; i += 4) {
+  // Signal-ID steht als letztes Feld, wenn nach den Vierergruppen genau eines übrig ist
+  int slot = 0;
+  size_t groupsEnd = n;
+  if ((n - 4) % 4 == 1) {
+    groupsEnd = n - 1;
+    slot = bandSlot(sys, f[n - 1][0]);
+  }
+  for (size_t i = 4; i + 3 < groupsEnd; i += 4) {
     if (*f[i + 3]) {
       acc.snrSum += atoi(f[i + 3]);
       acc.snrCount++;
     }
+    if (!*f[i]) continue;
+    Gnss::SatInfo *s = satSlot(sys, atoi(f[i]));
+    if (!s) continue;
+    if (*f[i + 1]) s->elev = (int8_t)atoi(f[i + 1]);
+    if (*f[i + 2]) s->az = (int16_t)atoi(f[i + 2]);
+    if (slot >= 0 && *f[i + 3]) s->cn0[slot] = (uint8_t)atoi(f[i + 3]);
   }
 }
 
 void publishSatEpoch() {
+  if (gUsedAccN) {  // GSA je Epoche
+    memcpy(gUsedSnap, gUsedAcc, gUsedAccN * sizeof(UsedSat));
+    gUsedSnapN = gUsedAccN;
+    gUsedAccN = 0;
+  }
   // GSV kommt evtl. seltener als GGA: nur veröffentlichen, wenn neue Daten da sind
   bool any = false;
   for (int i = 0; i < Gnss::SAT_SYSTEMS; i++) any |= gSysAcc[i].inView > 0;
@@ -179,6 +243,9 @@ void publishSatEpoch() {
     gSysSnapshot[i] = gSysAcc[i];
     gSysAcc[i] = SatSystemInfo();
   }
+  memcpy(gSatSnap, gSatAcc, gSatAccN * sizeof(Gnss::SatInfo));
+  gSatSnapN = gSatAccN;
+  gSatAccN = 0;
 }
 
 // ---------- Konfiguration des Empfängers (Quectel PQTM-Befehle) ----------
@@ -186,7 +253,10 @@ void publishSatEpoch() {
 // bei Änderungen im NVM speichern, Neustart nur wenn sich die Rate geändert hat.
 // So wird der Flash des LG290P nur beschrieben, wenn sich wirklich etwas ändert.
 // GST liefert die Standardabweichungen (Lage-/Höhenunsicherheit).
-enum class CfgStep { Idle, WaitData, ReadRate, WriteRate, ReadGst, WriteGst, ReadGsa, WriteGsa, SaveParams, Done };
+enum class CfgStep {
+  Idle, WaitData, ReadRate, WriteRate, ReadGst, WriteGst, ReadGsa, WriteGsa,
+  ReadEle, WriteEle, ReadRtcm, WriteRtcm, SaveParams, Done
+};
 CfgStep gCfgStep = CfgStep::Idle;
 uint16_t gWantIntervalMs = 0;
 uint16_t gReceiverIntervalMs = 0;  // zuletzt vom Empfänger gemeldet
@@ -199,6 +269,15 @@ int gReceiverGsaRate = -1;  // zuletzt gemeldete GSA-Rate (-1 = unbekannt)
 bool gGsaChanged = false;
 bool gRateChanged = false;
 bool gGstChanged = false;
+bool gEleChanged = false;
+bool gRtcmChanged = false;
+float gWantEle = 10.0f;
+float gReceiverEle = NAN;
+int gReceiverMsmType = -1, gReceiverEphMode = -1;
+// Rohdaten
+bool gRawWant = false, gRawApplied = false;
+uint32_t gRawAppliedAt = 0, gRawLastFrameAt = 0, gRawFrames = 0;
+Gnss::RawHandler gRawHandler = nullptr;
 constexpr uint32_t CFG_REPLY_TIMEOUT_MS = 1500;
 constexpr uint8_t CFG_MAX_TRIES = 3;
 
@@ -210,8 +289,12 @@ void sendCommand(const char *body) {  // body ohne '$' und ohne Prüfsumme
   gnssSerial.write(reinterpret_cast<const uint8_t *>(buf), n);
 }
 
+bool cfgIsGstStep() { return gCfgStep == CfgStep::ReadGst || gCfgStep == CfgStep::WriteGst; }
+bool cfgIsGsaStep() { return gCfgStep == CfgStep::ReadGsa || gCfgStep == CfgStep::WriteGsa; }
+bool cfgIsMsgRateStep() { return cfgIsGstStep() || cfgIsGsaStep(); }
+
 void cfgSend(CfgStep step) {
-  char body[48];
+  char body[64];
   switch (step) {
     case CfgStep::ReadRate: sendCommand("PQTMCFGFIXRATE,R"); break;
     case CfgStep::WriteRate:
@@ -222,6 +305,14 @@ void cfgSend(CfgStep step) {
     case CfgStep::WriteGst: sendCommand("PQTMCFGMSGRATE,W,GST,1"); break;  // GST in jeder Epoche
     case CfgStep::ReadGsa: sendCommand("PQTMCFGMSGRATE,R,GSA"); break;
     case CfgStep::WriteGsa: sendCommand("PQTMCFGMSGRATE,W,GSA,1"); break;  // GSA (PDOP/VDOP) in jeder Epoche
+    case CfgStep::ReadEle: sendCommand("PQTMCFGELETHD,R"); break;
+    case CfgStep::WriteEle:
+      snprintf(body, sizeof(body), "PQTMCFGELETHD,W,%.1f", gWantEle);
+      sendCommand(body);
+      break;
+    case CfgStep::ReadRtcm: sendCommand("PQTMCFGRTCM,R"); break;
+    // MSM7 (volle Auflösung für PPK), Ephemeriden bei jeder Aktualisierung
+    case CfgStep::WriteRtcm: sendCommand("PQTMCFGRTCM,W,7,0,-90,07,06,1,0"); break;
     case CfgStep::SaveParams: sendCommand("PQTMSAVEPAR"); break;
     default: return;
   }
@@ -242,6 +333,20 @@ void handleQuectelReply(char *body) {
     if (val) gReceiverGstRate = atoi(val + 8);
     val = strstr(body, ",OK,GSA,");
     if (val) gReceiverGsaRate = atoi(val + 8);
+    if (!cfgIsMsgRateStep()) return;  // Antworten auf die Rohdaten-Befehle nicht als Konfigurationsantwort werten
+  } else if (strncmp(body, "$PQTMCFGELETHD", 14) == 0) {
+    const char *val = strstr(body, ",OK,");
+    if (val) gReceiverEle = atof(val + 4);
+  } else if (strncmp(body, "$PQTMCFGRTCM", 12) == 0) {
+    const char *val = strstr(body, ",OK,");  // OK,<MSM_Type>,<Mode>,<Elev>,07,06,<EPH_Mode>,<EPH_Int>
+    if (val) {
+      char tmp[64];
+      strlcpy(tmp, val + 4, sizeof(tmp));
+      char *f[8];
+      size_t n = splitFields(tmp, f, 8);
+      gReceiverMsmType = n > 0 ? atoi(f[0]) : -1;
+      gReceiverEphMode = n > 5 ? atoi(f[5]) : -1;
+    }
   } else if (strncmp(body, "$PQTMSAVEPAR", 12) != 0) {
     return;  // andere PQTM-Meldungen ignorieren
   }
@@ -251,15 +356,33 @@ void handleQuectelReply(char *body) {
 
 // Nach den Prüfungen: nur speichern, wenn sich etwas geändert hat
 void cfgFinish() {
-  if (gRateChanged || gGstChanged || gGsaChanged) {
+  if (gRateChanged || gGstChanged || gGsaChanged || gEleChanged || gRtcmChanged) {
     cfgSend(CfgStep::SaveParams);
   } else {
     gCfgStep = CfgStep::Done;
   }
 }
 
-bool cfgIsGstStep() { return gCfgStep == CfgStep::ReadGst || gCfgStep == CfgStep::WriteGst; }
-bool cfgIsGsaStep() { return gCfgStep == CfgStep::ReadGsa || gCfgStep == CfgStep::WriteGsa; }
+// Fehler oder keine Antwort: diesen Punkt überspringen und mit dem nächsten weitermachen
+void cfgSkip() {
+  gCfgTries = 0;
+  if (cfgIsGstStep()) {
+    LOGF("[GNSS] GST-Einstellung nicht moeglich, Genauigkeit bleibt unbekannt.");
+    cfgSend(CfgStep::ReadGsa);
+  } else if (cfgIsGsaStep()) {
+    LOGF("[GNSS] GSA-Einstellung nicht moeglich, PDOP/VDOP bleiben unbekannt.");
+    cfgSend(CfgStep::ReadEle);
+  } else if (gCfgStep == CfgStep::ReadEle || gCfgStep == CfgStep::WriteEle) {
+    LOGF("[GNSS] Elevationsmaske nicht einstellbar (Empfaenger-Firmware zu alt?).");
+    cfgSend(CfgStep::ReadRtcm);
+  } else if (gCfgStep == CfgStep::ReadRtcm || gCfgStep == CfgStep::WriteRtcm) {
+    LOGF("[GNSS] RTCM-Ausgabe (MSM7) nicht einstellbar, Rohdaten ggf. nur MSM4.");
+    cfgFinish();
+  } else {
+    LOGF("[GNSS] Empfaenger antwortet nicht bzw. meldet Fehler bei der Konfiguration.");
+    gCfgStep = CfgStep::Done;
+  }
+}
 
 void cfgLoop() {
   switch (gCfgStep) {
@@ -279,16 +402,7 @@ void cfgLoop() {
   }
 
   if (gCfgReplyErr) {
-    if (cfgIsGstStep()) {
-      LOGF("[GNSS] Empfaenger lehnt GST-Einstellung ab, Genauigkeit bleibt unbekannt.");
-      cfgSend(CfgStep::ReadGsa);
-    } else if (cfgIsGsaStep()) {
-      LOGF("[GNSS] Empfaenger lehnt GSA-Einstellung ab, PDOP/VDOP bleiben unbekannt.");
-      cfgFinish();
-    } else {
-      LOGF("[GNSS] Empfaenger meldet Fehler bei der Konfiguration.");
-      gCfgStep = CfgStep::Done;
-    }
+    cfgSkip();
     return;
   }
 
@@ -311,7 +425,6 @@ void cfgLoop() {
         break;
       case CfgStep::ReadGst:
         if (gReceiverGstRate >= 1) {
-          LOGF("[GNSS] GST (Genauigkeit) bereits eingeschaltet.");
           cfgSend(CfgStep::ReadGsa);
         } else {
           LOGF("[GNSS] Schalte GST (Genauigkeit) ein.");
@@ -324,8 +437,7 @@ void cfgLoop() {
         break;
       case CfgStep::ReadGsa:
         if (gReceiverGsaRate >= 1) {
-          LOGF("[GNSS] GSA (PDOP/VDOP) bereits eingeschaltet.");
-          cfgFinish();
+          cfgSend(CfgStep::ReadEle);
         } else {
           LOGF("[GNSS] Schalte GSA (PDOP/VDOP) ein.");
           cfgSend(CfgStep::WriteGsa);
@@ -333,15 +445,42 @@ void cfgLoop() {
         break;
       case CfgStep::WriteGsa:
         gGsaChanged = true;
+        cfgSend(CfgStep::ReadEle);
+        break;
+      case CfgStep::ReadEle:
+        if (!isnan(gReceiverEle) && fabsf(gReceiverEle - gWantEle) < 0.05f) {
+          cfgSend(CfgStep::ReadRtcm);
+        } else {
+          LOGF("[GNSS] Elevationsmaske %.1f -> %.1f Grad", gReceiverEle, gWantEle);
+          cfgSend(CfgStep::WriteEle);
+        }
+        break;
+      case CfgStep::WriteEle:
+        gEleChanged = true;
+        gReceiverEle = gWantEle;
+        cfgSend(CfgStep::ReadRtcm);
+        break;
+      case CfgStep::ReadRtcm:
+        if (gReceiverMsmType == 7 && gReceiverEphMode == 1) {
+          cfgFinish();
+        } else {
+          LOGF("[GNSS] RTCM-Ausgabe auf MSM7 mit Ephemeriden einstellen (fuer PPK).");
+          cfgSend(CfgStep::WriteRtcm);
+        }
+        break;
+      case CfgStep::WriteRtcm:
+        gRtcmChanged = true;
         cfgFinish();
         break;
       case CfgStep::SaveParams:
-        if (gRateChanged) {
+        if (gRateChanged || gRtcmChanged) {
           LOGF("[GNSS] Gespeichert, starte Empfaenger neu.");
-          sendCommand("PQTMSRR");  // Neustart, damit die Rate wirksam wird
+          sendCommand("PQTMSRR");  // Neustart, damit Rate bzw. RTCM-Einstellung wirksam werden
+          gRawAppliedAt = 0;       // Rohdatenausgabe danach neu einschalten
         } else {
           LOGF("[GNSS] Einstellungen im Empfaenger gespeichert.");
         }
+        gRateChanged = gGstChanged = gGsaChanged = gEleChanged = gRtcmChanged = false;
         gCfgStep = CfgStep::Done;
         break;
       default:
@@ -352,22 +491,100 @@ void cfgLoop() {
 
   if (millis() - gCfgSentAt > CFG_REPLY_TIMEOUT_MS) {
     if (++gCfgTries >= CFG_MAX_TRIES) {
-      if (cfgIsGstStep()) {
-        LOGF("[GNSS] Keine Antwort auf GST-Befehl, Genauigkeit bleibt unbekannt.");
-        gCfgTries = 0;
-        cfgSend(CfgStep::ReadGsa);
-      } else if (cfgIsGsaStep()) {
-        LOGF("[GNSS] Keine Antwort auf GSA-Befehl, PDOP/VDOP bleiben unbekannt.");
-        gCfgTries = 0;
-        cfgFinish();
-      } else {
-        LOGF("[GNSS] Keine Antwort auf Konfigurationsbefehl, Rate unveraendert.");
-        gCfgStep = CfgStep::Done;
-      }
+      cfgSkip();
     } else {
       cfgSend(gCfgStep);  // erneut senden
     }
   }
+}
+
+// ---------- Rohdaten (RTCM3 vom Empfänger) ----------
+// Befehle für die Rohdatenausgabe werden nacheinander mit kurzem Abstand gesendet
+constexpr size_t RAW_CMD_MAX = 12;
+String gRawCmds[RAW_CMD_MAX];
+size_t gRawCmdN = 0, gRawCmdPos = 0;
+uint32_t gRawCmdAt = 0;
+
+void rawQueue(bool on) {
+  static const char *const MSM[] = {"RTCM3-107X", "RTCM3-108X", "RTCM3-109X", "RTCM3-111X", "RTCM3-112X"};
+  static const char *const EPH[] = {"RTCM3-1019", "RTCM3-1020", "RTCM3-1042", "RTCM3-1044", "RTCM3-1046"};
+  // einmal pro Sekunde: alle N Positionsepochen
+  unsigned n = gWantIntervalMs ? max(1u, 1000u / gWantIntervalMs) : 1;
+  gRawCmdN = gRawCmdPos = 0;
+  char b[64];
+  for (const char *m : MSM) {
+    if (on) snprintf(b, sizeof(b), "PQTMCFGMSGRATE,W,%s,%u,0", m, n);
+    else snprintf(b, sizeof(b), "PQTMCFGMSGRATE,W,%s,0", m);
+    gRawCmds[gRawCmdN++] = b;
+  }
+  for (const char *m : EPH) {
+    snprintf(b, sizeof(b), "PQTMCFGMSGRATE,W,%s,%u", m, on ? n : 0);
+    gRawCmds[gRawCmdN++] = b;
+  }
+  gRawApplied = on;
+  gRawAppliedAt = millis();
+  LOGF("[GNSS] Rohdatenausgabe (RTCM3 MSM7) %s", on ? "ein" : "aus");
+}
+
+void rawLoop() {
+  if (gRawCmdPos < gRawCmdN) {
+    if (millis() - gRawCmdAt >= 80) {
+      sendCommand(gRawCmds[gRawCmdPos++].c_str());
+      gRawCmdAt = millis();
+    }
+    return;
+  }
+  if (gCfgStep != CfgStep::Done) return;  // erst nach der Grundkonfiguration
+  uint32_t now = millis();
+  bool flowing = gRawLastFrameAt && now - gRawLastFrameAt < 3000;
+  if (gRawWant != gRawApplied || gRawAppliedAt == 0) {
+    if (gRawWant || gRawAppliedAt == 0 || flowing) rawQueue(gRawWant);
+    else gRawApplied = false;
+    return;
+  }
+  // Überwachung: Empfänger neu gestartet oder Befehl verloren -> erneut senden (höchstens alle 15 s)
+  if (now - gRawAppliedAt > 15000 && (gRawWant ? !flowing : flowing)) rawQueue(gRawWant);
+}
+
+uint32_t crc24q(const uint8_t *d, size_t len) {
+  uint32_t crc = 0;
+  for (size_t i = 0; i < len; i++) {
+    crc ^= (uint32_t)d[i] << 16;
+    for (int b = 0; b < 8; b++) {
+      crc <<= 1;
+      if (crc & 0x1000000) crc ^= 0x1864CFB;
+    }
+  }
+  return crc & 0xFFFFFF;
+}
+
+constexpr size_t RTCM_MAX = 3 + 1023 + 3;
+uint8_t gRtcm[RTCM_MAX];
+size_t gRtcmLen = 0, gRtcmNeed = 0;
+bool gInRtcm = false;
+
+// Liefert true, solange das Byte zu einer RTCM-Nachricht gehört
+bool rtcmByte(uint8_t c) {
+  if (!gInRtcm) return false;
+  gRtcm[gRtcmLen++] = c;
+  if (gRtcmLen == 3) {
+    size_t payload = ((gRtcm[1] & 0x03) << 8) | gRtcm[2];
+    if (gRtcm[1] & 0xFC) {  // reservierte Bits gesetzt: keine RTCM-Nachricht
+      gInRtcm = false;
+      return true;
+    }
+    gRtcmNeed = 3 + payload + 3;
+  }
+  if (gRtcmLen >= 3 && gRtcmLen == gRtcmNeed) {
+    gInRtcm = false;
+    uint32_t crc = ((uint32_t)gRtcm[gRtcmLen - 3] << 16) | ((uint32_t)gRtcm[gRtcmLen - 2] << 8) | gRtcm[gRtcmLen - 1];
+    if (crc24q(gRtcm, gRtcmLen - 3) == crc) {
+      gRawFrames++;
+      gRawLastFrameAt = millis();
+      if (gRawHandler) gRawHandler(gRtcm, gRtcmLen);
+    }
+  }
+  return true;
 }
 
 void handleLine() {
@@ -442,7 +659,7 @@ void handleLine() {
 namespace Gnss {
 
 void begin(uint32_t baud, int rxPin, int txPin) {
-  gnssSerial.setRxBufferSize(4096);  // vor begin() setzen
+  gnssSerial.setRxBufferSize(16384);  // Rohdaten (MSM7) kommen in Schüben von einigen KB  // vor begin() setzen
   gnssSerial.begin(baud, SERIAL_8N1, rxPin, txPin);
   LOGF("[GNSS] UART1 %lu Baud, RX=GPIO%d, TX=GPIO%d", (unsigned long)baud, rxPin, txPin);
 }
@@ -450,6 +667,13 @@ void begin(uint32_t baud, int rxPin, int txPin) {
 void loop() {
   while (gnssSerial.available()) {
     char c = (char)gnssSerial.read();
+    if (rtcmByte((uint8_t)c)) continue;
+    if (!gInSentence && (uint8_t)c == 0xD3) {  // Beginn einer RTCM3-Nachricht (Rohdaten)
+      gInRtcm = true;
+      gRtcmLen = 0;
+      rtcmByte((uint8_t)c);
+      continue;
+    }
     if (c == '$') {  // Satzanfang, auch mitten in einer kaputten Zeile
       gInSentence = true;
       gLineLen = 0;
@@ -468,6 +692,7 @@ void loop() {
     }
   }
   cfgLoop();
+  rawLoop();
 }
 
 ReinitState reinitState() {
@@ -487,6 +712,33 @@ void reinitialize() {
   sendCommand("PQTMHOT");
   LOGF("[GNSS] Neu-Initialisierung angefordert (Hot Start)");
 }
+
+void setRawOutput(bool on) { gRawWant = on; }
+bool rawOutput() { return gRawWant; }
+bool rawFlowing() { return gRawLastFrameAt && millis() - gRawLastFrameAt < 3000; }
+void onRawFrame(RawHandler handler) { gRawHandler = handler; }
+uint32_t rawFrames() { return gRawFrames; }
+
+void setElevationMask(float deg) {
+  gWantEle = constrain(deg, -90.0f, 90.0f);
+  if (gCfgStep == CfgStep::Done) {  // im laufenden Betrieb nur die Maske prüfen und ggf. schreiben
+    gCfgTries = 0;
+    cfgSend(CfgStep::ReadEle);
+  }
+}
+float receiverElevationMask() { return gReceiverEle; }
+
+size_t satellites(SatInfo *out, size_t max) {
+  size_t n = min(max, gSatSnapN);
+  for (size_t i = 0; i < n; i++) {
+    out[i] = gSatSnap[i];
+    out[i].used = false;
+    for (size_t k = 0; k < gUsedSnapN; k++)
+      if (gUsedSnap[k].sys == out[i].sys && gUsedSnap[k].prn == out[i].prn) out[i].used = true;
+  }
+  return n;
+}
+const char *bandNames(int sys) { return sys >= 0 && sys < SAT_SYSTEMS ? BAND_NAMES[sys] : ""; }
 
 void setRate(uint8_t hz) {
   if (hz == 0 || hz > 20) return;

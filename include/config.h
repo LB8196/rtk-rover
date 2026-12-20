@@ -47,6 +47,18 @@ struct AppConfig {
   bool     logNmea = true;              // NMEA-Rohdaten
   uint32_t logTrackIntervalMs = 0;      // 0 = jede Epoche
   bool     logAutoStart = false;        // Aufzeichnung nach dem Einschalten automatisch starten
+
+  // Messqualität (Toleranzen wie bei Trimble/Leica). Außerhalb kommt eine Rückfrage,
+  // speichern ist danach trotzdem möglich (Grund steht in der Spalte qualitaet).
+  bool     qFixOnly = true;             // nur RTK FIX (sonst auch FLOAT)
+  float    qMaxPosCm = 2.0f;            // Streuung Lage während der Beobachtung
+  float    qMaxHCm = 3.0f;              // Streuung Höhe
+  float    qMaxPdop = 6.0f;             // PDOP (Trimble-Standard)
+  float    qMaxAgeS = 10.0f;            // Korrekturalter
+
+  float    elevMaskDeg = 10.0f;         // Elevationsmaske des LG290P (Satelliten darunter nicht verwenden)
+  // Rohdaten für PPK (RTCM3 MSM7, 1 Hz): 0 = aus, 1 = während Punktmessungen, 2 = durchgehend
+  uint8_t  rawMode = 0;
 };
 
 // Globale Konfiguration

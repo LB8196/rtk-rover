@@ -12,6 +12,7 @@
 #include "ntrip_client.h"
 #include "ota.h"
 #include "position_out.h"
+#include "raw_log.h"
 #include "rtcm_stats.h"
 #include "sd_logger.h"
 #include "stake.h"
@@ -156,6 +157,18 @@ void handleStatus() {
   ntrip["transform"] = RtcmStats::seen(1021) || RtcmStats::seen(1023);
   ntrip["reconnects"] = NtripClient::reconnects();
   ntrip["error"] = NtripClient::lastError();
+  ntrip["sinceData"] = NtripClient::bytesReceived() ? NtripClient::msSinceLastData() : -1;
+  {
+    RawLog::Status rs = RawLog::status();
+    JsonObject rj = doc["raw"].to<JsonObject>();
+    rj["mode"] = rs.mode;
+    rj["writing"] = rs.writing;
+    rj["flowing"] = rs.flowing;
+    rj["file"] = rs.file;
+    rj["kb"] = rs.bytes / 1024;
+    rj["error"] = rs.error;
+  }
+  doc["qMaxAgeS"] = config.qMaxAgeS;
 
   JsonObject apps = doc["apps"].to<JsonObject>();
   apps["tcp"] = PositionOut::tcpClients();
@@ -215,6 +228,15 @@ void handleGetConfig() {
   doc["poleToApps"] = config.poleToApps;
   doc["heightMode"] = config.heightMode;
   doc["ledBrightness"] = config.ledBrightness;
+  doc["qFixOnly"] = config.qFixOnly;
+  doc["qMaxPosCm"] = config.qMaxPosCm;
+  doc["qMaxHCm"] = config.qMaxHCm;
+  doc["qMaxPdop"] = config.qMaxPdop;
+  doc["qMaxAgeS"] = config.qMaxAgeS;
+  doc["elevMaskDeg"] = config.elevMaskDeg;
+  float re = Gnss::receiverElevationMask();
+  if (!isnan(re)) doc["elevMaskReceiver"] = re;
+  doc["rawMode"] = config.rawMode;
   sendJson(doc);
 }
 
@@ -259,6 +281,16 @@ void handlePostConfig() {
   if (in["ledBrightness"].is<int>()) {
     config.ledBrightness = ledStep(in["ledBrightness"].as<int>());
   }
+  if (in["qFixOnly"].is<bool>()) config.qFixOnly = in["qFixOnly"];
+  if (in["qMaxPosCm"].is<float>()) config.qMaxPosCm = constrain(in["qMaxPosCm"].as<float>(), 0.1f, 1000.0f);
+  if (in["qMaxHCm"].is<float>()) config.qMaxHCm = constrain(in["qMaxHCm"].as<float>(), 0.1f, 1000.0f);
+  if (in["qMaxPdop"].is<float>()) config.qMaxPdop = constrain(in["qMaxPdop"].as<float>(), 1.0f, 99.0f);
+  if (in["qMaxAgeS"].is<float>()) config.qMaxAgeS = constrain(in["qMaxAgeS"].as<float>(), 1.0f, 600.0f);
+  if (in["elevMaskDeg"].is<float>()) {
+    config.elevMaskDeg = constrain(in["elevMaskDeg"].as<float>(), 0.0f, 45.0f);
+    Gnss::setElevationMask(config.elevMaskDeg);
+  }
+  if (in["rawMode"].is<int>()) config.rawMode = constrain(in["rawMode"].as<int>(), 0, 2);
 
   Config::save();
 
@@ -266,15 +298,24 @@ void handlePostConfig() {
   bool restart = false;
   for (JsonPair kv : in.as<JsonObject>()) {
     const char *k = kv.key().c_str();
-    if (strcmp(k, "poleHeightM") && strcmp(k, "antennaOffsetM") && strcmp(k, "poleToApps") &&
-        strcmp(k, "heightMode") && strcmp(k, "ledBrightness"))
-      restart = true;
+    static const char *const LIVE[] = {"poleHeightM", "antennaOffsetM", "poleToApps", "heightMode",
+                                       "ledBrightness", "qFixOnly", "qMaxPosCm", "qMaxHCm",
+                                       "qMaxPdop", "qMaxAgeS", "elevMaskDeg", "rawMode"};
+    bool live = false;
+    for (const char *l : LIVE) live |= !strcmp(k, l);
+    if (!live) restart = true;
   }
   if (restart) {
     LOGF("[Web] Konfiguration gespeichert, Neustart in 1 s.");
     gRestartAt = millis() + 1000;
   } else if (in["ledBrightness"].is<int>()) {
     LOGF("[Web] LED-Helligkeit %u %%", config.ledBrightness);
+  } else if (in["rawMode"].is<int>()) {
+    LOGF("[Web] Rohdaten: %s", config.rawMode == 2 ? "durchgehend" : config.rawMode == 1 ? "waehrend Punktmessungen" : "aus");
+  } else if (in["qMaxPosCm"].is<float>() || in["elevMaskDeg"].is<float>()) {
+    LOGF("[Web] Messqualitaet: %s, Lage %.1f cm, Hoehe %.1f cm, PDOP %.1f, Korrekturalter %.0f s, Elevationsmaske %.0f Grad",
+         config.qFixOnly ? "nur FIX" : "FIX/FLOAT", config.qMaxPosCm, config.qMaxHCm, config.qMaxPdop, config.qMaxAgeS,
+         config.elevMaskDeg);
   } else {
     LOGF("[Web] Modus %s (Schalter), Stab %.3f m + Antenne %.3f m, an Apps %s, Hoehe: %s",
          config.ntripEnabled ? "RTK" : "Nur GNSS", config.poleHeightM, config.antennaOffsetM,
@@ -454,6 +495,32 @@ void handleOtaAction(bool install) {
   sendJson(out);
 }
 
+void pointJson(JsonObject o, const Survey::Point &p) {
+  o["nr"] = p.nr;
+  o["code"] = p.code;
+  o["time"] = p.time;
+  o["tStart"] = p.tStart;
+  o["tEnd"] = p.tEnd;
+  o["e"] = serialized(String(p.east, 3));
+  o["n"] = serialized(String(p.north, 3));
+  if (!isnan(p.hNhn)) o["hNhn"] = serialized(String(p.hNhn, 3));
+  o["hEll"] = serialized(String(p.hEll, 3));
+  o["lat"] = serialized(String(p.lat, 9));
+  o["lon"] = serialized(String(p.lon, 9));
+  o["fix"] = p.fix;
+  o["epochs"] = p.epochs;
+  o["seconds"] = p.seconds;
+  o["sdPos"] = serialized(String(p.sdPos * 100, 1));
+  o["sdH"] = serialized(String(p.sdH * 100, 1));
+  o["sats"] = p.sats;
+  o["hdop"] = serialized(String(p.hdop, 2));
+  if (!isnan(p.pdop)) o["pdop"] = serialized(String(p.pdop, 2));
+  if (!isnan(p.vdop)) o["vdop"] = serialized(String(p.vdop, 2));
+  o["age"] = serialized(String(p.diffAge, 1));
+  o["pole"] = serialized(String(p.pole, 3));
+  o["qual"] = p.qual;
+}
+
 void handleSurvey() {
   JsonDocument doc;
   doc["active"] = Survey::active();
@@ -464,29 +531,9 @@ void handleSurvey() {
   doc["observeS"] = Survey::observeSeconds();
   doc["folder"] = Survey::folder();
   doc["error"] = Survey::lastError();
-  JsonArray pts = doc["points"].to<JsonArray>();
-  const auto &all = Survey::points();
-  size_t from = all.size() > 100 ? all.size() - 100 : 0;  // die letzten 100 anzeigen
-  for (size_t i = all.size(); i-- > from;) {
-    const Survey::Point &p = all[i];
-    JsonObject o = pts.add<JsonObject>();
-    o["nr"] = p.nr;
-    o["code"] = p.code;
-    o["time"] = p.time;
-    o["e"] = serialized(String(p.east, 3));
-    o["n"] = serialized(String(p.north, 3));
-    if (!isnan(p.hNhn)) o["hNhn"] = serialized(String(p.hNhn, 3));
-    o["hEll"] = serialized(String(p.hEll, 3));
-    o["fix"] = p.fix;
-    o["epochs"] = p.epochs;
-    o["seconds"] = p.seconds;
-    o["sdPos"] = serialized(String(p.sdPos * 100, 1));
-    o["sdH"] = serialized(String(p.sdH * 100, 1));
-    o["hdop"] = serialized(String(p.hdop, 2));
-    if (!isnan(p.pdop)) o["pdop"] = serialized(String(p.pdop, 2));
-    if (!isnan(p.vdop)) o["vdop"] = serialized(String(p.vdop, 2));
-  }
-  doc["count"] = all.size();
+  doc["count"] = Survey::count();
+  doc["nextNr"] = Survey::nextNr();
+  if (Survey::hasPending()) pointJson(doc["pending"].to<JsonObject>(), Survey::pendingPoint());
   sendJson(doc);
 }
 
@@ -498,10 +545,71 @@ void handleSurveyAction(int action) {
   if (action == 0) ok = Survey::start(err);
   else if (action == 1) ok = Survey::stop(err);
   else if (action == 2) ok = Survey::measure(in["code"] | "", in["seconds"] | 10, err);
-  else Survey::cancel();
+  else if (action == 4) ok = Survey::resolvePending(in["save"] | false, err);
+  else if (action == 5) {  // berechneter Punkt (Exzentermessung)
+    Survey::Point p;
+    p.code = in["code"] | "";
+    p.east = in["e"] | NAN;
+    p.north = in["n"] | NAN;
+    p.hNhn = in["hNhn"].is<double>() ? in["hNhn"].as<double>() : NAN;
+    p.hEll = in["hEll"].is<double>() ? in["hEll"].as<double>() : NAN;
+    p.lat = in["lat"] | 0.0;
+    p.lon = in["lon"] | 0.0;
+    p.fix = in["fix"] | 0;
+    p.sdPos = (in["sdPos"] | 0.0f) / 100;
+    p.sdH = (in["sdH"] | 0.0f) / 100;
+    p.sats = in["sats"] | 0;
+    p.pdop = in["pdop"].is<float>() ? in["pdop"].as<float>() : NAN;
+    p.diffAge = in["age"] | 0.0f;
+    p.pole = in["pole"] | 0.0f;
+    p.methode = in["methode"] | "";
+    p.qual = in["qual"] | "";
+    p.note = in["note"] | "";
+    String nr;
+    if (isnan(p.east) || isnan(p.north)) {
+      ok = false;
+      err = "Koordinaten fehlen.";
+    } else {
+      ok = Survey::addPoint(p, nr, err);
+      if (ok) out["nr"] = nr;
+    }
+  } else if (action == 6) {  // Punkt bearbeiten
+    Survey::Edit e;
+    if (in["nr"].is<const char *>()) e.setNr = true, e.nr = in["nr"].as<String>();
+    if (in["code"].is<const char *>()) e.setCode = true, e.code = in["code"].as<String>();
+    if (in["note"].is<const char *>()) e.setNote = true, e.note = in["note"].as<String>();
+    if (in["methode"].is<const char *>()) e.setMethode = true, e.methode = in["methode"].as<String>();
+    if (in["pole"].is<float>()) e.setPole = true, e.pole = in["pole"].as<float>();
+    ok = Survey::editPoint(in["folder"] | "", in["row"] | 0, in["time"] | "", in["action"] | "", e, err);
+  } else Survey::cancel();
   out["ok"] = ok;
   if (!ok) out["error"] = err;
-  sendJson(out);
+  sendJson(out, ok ? 200 : 409);
+}
+
+// Satelliten je Band (Reiter GNSS)
+void handleSats() {
+  static Gnss::SatInfo sats[120];
+  size_t n = Gnss::satellites(sats, 120);
+  JsonDocument doc;
+  JsonArray bands = doc["bands"].to<JsonArray>();
+  for (int i = 0; i < Gnss::SAT_SYSTEMS; i++) bands.add(Gnss::bandNames(i));
+  JsonArray names = doc["systems"].to<JsonArray>();
+  for (int i = 0; i < Gnss::SAT_SYSTEMS; i++) names.add(Gnss::satSystemName(i));
+  JsonArray a = doc["sats"].to<JsonArray>();
+  for (size_t i = 0; i < n; i++) {
+    const Gnss::SatInfo &s = sats[i];
+    JsonArray o = a.add<JsonArray>();
+    o.add(s.sys);
+    o.add(s.prn);
+    o.add(s.elev);
+    o.add(s.az);
+    o.add(s.used ? 1 : 0);
+    JsonArray c = o.add<JsonArray>();
+    for (int k = 0; k < Gnss::SAT_BANDS; k++) c.add(s.cn0[k]);
+  }
+  doc["mask"] = config.elevMaskDeg;
+  sendJson(doc);
 }
 
 void handleStake() {
@@ -534,22 +642,7 @@ void handleMeasure() {
   doc["observeS"] = Survey::observeSeconds();
   doc["error"] = Survey::lastError();
   doc["id"] = Survey::freeId();
-  if (Survey::freeId()) {
-    const Survey::Point &p = Survey::freeResult();
-    JsonObject o = doc["p"].to<JsonObject>();
-    o["time"] = p.time;
-    o["e"] = serialized(String(p.east, 3));
-    o["n"] = serialized(String(p.north, 3));
-    if (!isnan(p.hNhn)) o["hNhn"] = serialized(String(p.hNhn, 3));
-    o["hEll"] = serialized(String(p.hEll, 3));
-    o["fix"] = p.fix;
-    o["epochs"] = p.epochs;
-    o["seconds"] = p.seconds;
-    o["sdPos"] = serialized(String(p.sdPos * 100, 1));
-    o["sdH"] = serialized(String(p.sdH * 100, 1));
-    o["sats"] = p.sats;
-    if (!isnan(p.pdop)) o["pdop"] = serialized(String(p.pdop, 2));
-  }
+  if (Survey::freeId()) pointJson(doc["p"].to<JsonObject>(), Survey::freeResult());
   sendJson(doc);
 }
 
@@ -669,6 +762,10 @@ void begin() {
   server.on("/api/measure/cancel", HTTP_POST, [] { handleMeasureAction(false); });
   server.on("/api/sd/put", HTTP_POST, handleSdPut);
   server.on("/api/survey/cancel", HTTP_POST, [] { handleSurveyAction(3); });
+  server.on("/api/survey/pending", HTTP_POST, [] { handleSurveyAction(4); });
+  server.on("/api/survey/add", HTTP_POST, [] { handleSurveyAction(5); });
+  server.on("/api/survey/edit", HTTP_POST, [] { handleSurveyAction(6); });
+  server.on("/api/sats", HTTP_GET, handleSats);
   server.on("/api/ota/check", HTTP_POST, [] { handleOtaAction(false); });
   server.on("/api/ota/install", HTTP_POST, [] { handleOtaAction(true); });
   server.onNotFound(handleNotFound);

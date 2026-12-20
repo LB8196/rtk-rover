@@ -18,6 +18,7 @@
 #include "ota.h"
 #include "pins.h"
 #include "position_out.h"
+#include "raw_log.h"
 #include "rtcm_stats.h"
 #include "sd_logger.h"
 #include "status_led.h"
@@ -187,6 +188,8 @@ void setup() {
 
   // GNSS-Empfänger: jeder gültige NMEA-Satz geht an die Apps und auf die SD-Karte
   Gnss::begin(config.gnssBaud, PIN_GNSS_RX, PIN_GNSS_TX);
+  Gnss::setElevationMask(config.elevMaskDeg);
+  RawLog::begin();
   Gnss::onSentence(onNmeaSentence);
   Gnss::onEpoch(onGnssEpoch);
   Gnss::setRate(config.gnssRateHz);
@@ -237,6 +240,7 @@ void loop() {
   StatusLed::loop();
   Ota::loop();
   Survey::loop();
+  RawLog::loop();
   Geo::loop();
   handleAutoStart();
   handleSerialInput();
