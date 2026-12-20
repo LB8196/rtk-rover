@@ -417,6 +417,20 @@ class Handler(BaseHTTPRequestHandler):
                 sd["recording"] = False
                 log(f"[SD] Aufzeichnung beendet: {sd['session']}, {sd['rows']} Positionen")
             self.json({"ok": True})
+        elif url.path == "/api/sd/deletefile":
+            rel = parse_qs(url.query).get("path", [""])[0]
+            sess, _, name = rel.rpartition("/")
+            if not sess and name == "system.log":
+                return self.json({"ok": False, "error": "Das aktuelle Systemprotokoll kann nicht gelöscht werden."}, 409)
+            if survey["active"] and sess == survey["folder"]:
+                return self.json({"ok": False, "error": "Datei gehört zur laufenden Erhebung."}, 409)
+            before = len(sd["files"])
+            sd["files"] = [f for f in sd["files"] if not (f["session"] == sess and f["name"] == name)]
+            if sess == "Absteckung" and name.endswith(".csv"):
+                stake["files"].pop(name[:-4], None)
+                if stake["file"] == name[:-4]:
+                    stake["file"] = ""
+            self.json({"ok": len(sd["files"]) < before} if len(sd["files"]) < before else {"ok": False, "error": "Datei nicht gefunden."})
         elif url.path == "/api/sd/delete":
             sess = parse_qs(url.query).get("session", [""])[0]
             sd["files"] = [f for f in sd["files"] if f["session"] != sess]

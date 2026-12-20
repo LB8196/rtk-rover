@@ -133,6 +133,10 @@ void listFiles(std::vector<String> &out) {
 }
 
 const String &file() { return gFile; }
+void unload() {
+  gFile = "";
+  gPoints.clear();
+}
 const std::vector<Target> &points() { return gPoints; }
 const Target *find(const String &nr) {
   for (const Target &t : gPoints)

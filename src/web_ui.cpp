@@ -388,9 +388,28 @@ void handleSdDownload() {
 void handleSdDelete() {
   bool ok = !(Survey::active() && server.arg("session") == Survey::folder()) &&
             SdLogger::deleteSession(server.arg("session"));
+  if (ok && server.arg("session") == Stake::FOLDER) Stake::unload();
   JsonDocument out;
   out["ok"] = ok;
   if (!ok) out["error"] = "Loeschen nicht moeglich (laufende Aufzeichnung?)";
+  sendJson(out, ok ? 200 : 409);
+}
+
+void handleSdDeleteFile() {
+  String path = server.arg("path");
+  JsonDocument out;
+  String err;
+  bool ok;
+  if (Survey::active() && path.startsWith(Survey::folder() + "/")) {
+    ok = false;
+    err = "Datei gehört zur laufenden Erhebung.";
+  } else {
+    ok = SdLogger::deleteFile(path, err);
+  }
+  // Gelöschte Absteckdatei war geladen: Punktliste leeren
+  if (ok && !Stake::file().isEmpty() && path == String(Stake::FOLDER) + "/" + Stake::file() + ".csv") Stake::unload();
+  out["ok"] = ok;
+  if (!ok) out["error"] = err;
   sendJson(out, ok ? 200 : 409);
 }
 
@@ -593,6 +612,7 @@ void begin() {
   server.on("/api/sd/options", HTTP_POST, handleSdOptions);
   server.on("/api/sd/download", HTTP_GET, handleSdDownload);
   server.on("/api/sd/delete", HTTP_POST, handleSdDelete);
+  server.on("/api/sd/deletefile", HTTP_POST, handleSdDeleteFile);
   server.on("/api/log", HTTP_GET, handleLog);
   server.on("/api/ota", HTTP_GET, handleOta);
   server.on("/api/survey", HTTP_GET, handleSurvey);

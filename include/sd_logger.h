@@ -66,6 +66,11 @@ void closeRead();
 // Aufzeichnungsordner löschen (nicht die laufende Aufzeichnung).
 bool deleteSession(const String &session);
 
+// Einzelne Datei löschen (Pfad relativ zu RTK/, z. B. "Absteckung/Testfeld.csv").
+// Nicht möglich: Dateien der laufenden Aufzeichnung und das aktuelle system.log.
+// Ist der Ordner danach leer, wird er mit entfernt. err enthält den Grund bei false.
+bool deleteFile(const String &relPath, String &err);
+
 // Beliebige Datei auf der Karte lesen (absoluter Pfad, z. B. "/geoid/gcg2016.bin").
 // Liefert false, wenn keine Karte steckt oder nicht len Bytes gelesen werden.
 bool readAt(const char *path, uint64_t offset, void *buf, size_t len);

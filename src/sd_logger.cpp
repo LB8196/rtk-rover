@@ -359,6 +359,52 @@ static bool safeRelPath(const String &p) {
   return !p.isEmpty() && p.indexOf("..") < 0 && !p.startsWith("/") && p.indexOf('\\') < 0;
 }
 
+bool deleteFile(const String &relPath, String &err) {
+  if (!gMounted) {
+    err = "Keine SD-Karte.";
+    return false;
+  }
+  if (!safeRelPath(relPath) || relPath.endsWith("/")) {
+    err = "Ungültiger Pfad.";
+    return false;
+  }
+  int slash = relPath.lastIndexOf('/');
+  String session = slash < 0 ? "" : relPath.substring(0, slash);
+  if (session.indexOf('/') >= 0) {
+    err = "Ungültiger Pfad.";
+    return false;
+  }
+  if (session.isEmpty() && relPath == "system.log") {
+    err = "Das aktuelle Systemprotokoll kann nicht gelöscht werden.";
+    return false;
+  }
+  if (gStatus.recording && session == gStatus.session) {
+    err = "Datei gehört zur laufenden Aufzeichnung.";
+    return false;
+  }
+  String path = String(ROOT) + "/" + relPath;
+  gReadFile.close();
+  if (!sd.exists(path.c_str()) || !sd.remove(path.c_str())) {
+    err = "Datei konnte nicht gelöscht werden.";
+    return false;
+  }
+  LOGF("[SD] Datei geloescht: %s", relPath.c_str());
+  if (!session.isEmpty()) {  // leeren Ordner mit entfernen
+    String dirPath = String(ROOT) + "/" + session;
+    FsFile dir, f;
+    bool empty = true;
+    if (dir.open(dirPath.c_str(), O_RDONLY)) {
+      if (f.openNext(&dir, O_RDONLY)) {
+        empty = false;
+        f.close();
+      }
+      dir.close();
+      if (empty) sd.rmdir(dirPath.c_str());
+    }
+  }
+  return true;
+}
+
 int64_t openForRead(const String &relPath) {
   if (!gMounted || !safeRelPath(relPath)) return -1;
   gReadFile.close();

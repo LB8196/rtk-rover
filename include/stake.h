@@ -24,5 +24,6 @@ void listFiles(std::vector<String> &out);  // Namen ohne .csv
 const String &file();  // geladene Datei, leer = keine
 const std::vector<Target> &points();
 const Target *find(const String &nr);
+void unload();  // geladene Datei vergessen (z. B. nach dem Löschen)
 
 }  // namespace Stake
