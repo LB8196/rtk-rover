@@ -441,7 +441,16 @@ async function stCheckDone(file,t,p){let so=t;if(t.toLine){const q=lnNear(t.L,p.
 // ---------- Messen: Strecke, Gefälle, Linienzug, Fläche, Volumen, Punkt zu Linie, Winkel ----------
 let msPts=[],msTimer=0,msLive=null,msSel={},msAutoLast=null,msRes={rows:[],warn:''};
 try{msPts=JSON.parse(localStorage.getItem('msPts')||'[]')}catch(e){msPts=[]}
-const msStore=()=>{try{localStorage.setItem('msPts',JSON.stringify(msPts))}catch(e){msg('Speicher des Handys voll.')}};
+// Sicherung zusätzlich auf der SD-Karte (RTK/Messen/_sitzung.csv), falls der Browser-Speicher verloren geht
+const MS_SD='Messen/_sitzung.csv',MS_COLS=['nr','code','zeit','ost','nord','hoehe_nhn','hoehe_ell','fix','dauer_s','sd_lage_cm','sd_hoehe_cm','satelliten','pdop','alter_s','methode','qualitaet'];
+let msSdTimer=0,msSdChecked=false;
+const msNum=x=>x==null||!isFinite(x)?'':String(Math.round(x*10000)/10000);
+function msSdWrite(){clearTimeout(msSdTimer);msSdTimer=setTimeout(async()=>{try{await sdPut(MS_SD,MS_COLS.join(',')+'\n'+msPts.map(p=>[p.nr,csvf(p.code),csvf(p.t),msNum(p.e),msNum(p.n),msNum(p.h),msNum(p.he),p.fix,p.sec||0,msNum(p.sd),msNum(p.sdh),p.sats??'',msNum(p.pdop),msNum(p.age),csvf(p.m),csvf(p.q)].join(',')).join('\n')+(msPts.length?'\n':''),'replace')}catch(e){}},1500)}
+async function msSdRestore(){if(msSdChecked)return;msSdChecked=true;if(msPts.length)return;
+ try{const r=await fetch('/api/sd/download?path='+encodeURIComponent(MS_SD),{cache:'no-store'});if(!r.ok)return;const L=(await r.text()).split(/\r?\n/).filter(x=>x.trim());if(L.length<2||L[0]!==MS_COLS.join(','))return;
+  const n=x=>x===''?null:Number(x),P=L.slice(1).map(l=>{const f=l.split(',');return {nr:+f[0],code:f[1],t:f[2],e:+f[3],n:+f[4],h:n(f[5]),he:n(f[6]),fix:+f[7],sec:+f[8],sd:n(f[9])||0,sdh:n(f[10])||0,sats:n(f[11]),pdop:n(f[12]),age:n(f[13]),m:f[14]||'',q:f[15]||''}}).filter(p=>p.nr&&isFinite(p.e)&&isFinite(p.n));
+  if(!P.length||msPts.length)return;msPts=P;try{localStorage.setItem('msPts',JSON.stringify(msPts))}catch(e){}msRenderList();msBuildInputs();msCompute();msg(P.length+' Punkte von der SD-Karte wiederhergestellt.')}catch(e){}}
+const msStore=()=>{try{localStorage.setItem('msPts',JSON.stringify(msPts))}catch(e){msg('Speicher des Handys voll.')}msSdWrite()};
 const sg=(x,n=3)=>(x>=0?'+':'−')+de(Math.abs(x),n);
 const MSC={
  inv:{sel:['A','B'],live:['B'],lbl:{A:'Von Punkt A',B:'Nach Punkt B'},def:[-2,-1],hint:'Strecke und Gefälle von A nach B. Als B kann auch die aktuelle Position gewählt werden, dann rechnet die Anzeige beim Gehen laufend mit.'},
@@ -707,7 +716,7 @@ function renderSats(d){const S=d.sats||[],B=d.bands.map(b=>b.split(',')),N=d.sys
 document.querySelector('[data-tab=gnss]').addEventListener('click',()=>loadSats());
 // ---------- Rohdaten (PPK) ----------
 $('rawMode').onchange=async()=>{try{const r=await jpost('/api/config',{rawMode:Number($('rawMode').value)});msg(r.ok?'Rohdaten: '+$('rawMode').selectedOptions[0].textContent:'Fehler: '+r.error)}catch(e){msg('Speichern fehlgeschlagen.')}};
-document.querySelector('[data-tab=sd]').addEventListener('click',()=>{loadSurvey().then(()=>loadSd())});document.querySelector('[data-tab=survey]').addEventListener('click',()=>loadSurvey());document.querySelector('[data-tab=stake]').addEventListener('click',()=>{loadStake();stPoll()});document.querySelector('[data-tab=meas]').addEventListener('click',()=>{msBuildInputs();msCompute();msPoll()});document.querySelector('[data-tab=sys]').addEventListener('click',()=>{loadLog();loadOta()});
+document.querySelector('[data-tab=sd]').addEventListener('click',()=>{loadSurvey().then(()=>loadSd())});document.querySelector('[data-tab=survey]').addEventListener('click',()=>loadSurvey());document.querySelector('[data-tab=stake]').addEventListener('click',()=>{loadStake();stPoll()});document.querySelector('[data-tab=meas]').addEventListener('click',()=>{msSdRestore();msBuildInputs();msCompute();msPoll()});document.querySelector('[data-tab=sys]').addEventListener('click',()=>{loadLog();loadOta()});
 const poleSum=()=>$('poleSum').textContent=de((Number($('poleHeightM').value)||0)+(Number($('antennaOffsetM').value)||0),3)+' m';['poleHeightM','antennaOffsetM'].forEach(k=>$(k).oninput=poleSum);
 foldHelp();(async()=>{await loadConfig();poleSum()})();loadSd(true);poll();
 </script></body></html>

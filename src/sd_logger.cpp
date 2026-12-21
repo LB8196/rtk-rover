@@ -3,6 +3,8 @@
 #include <SPI.h>
 #include <SdFat.h>
 
+#include <vector>
+
 #include "config.h"
 #include "gnss.h"
 #include "height_out.h"
@@ -120,6 +122,40 @@ bool openSyslog() {
 
 uint32_t gMountCount = 0;
 
+// replaceText() schreibt erst <datei>.tmp, löscht dann das Original und benennt um. Fällt
+// genau dazwischen der Strom aus, fehlt das Original. Beim Einlegen/Start reparieren:
+// Original fehlt -> .tmp wird zum Original; Original da -> .tmp ist Rest und wird gelöscht.
+void recoverTmpFiles() {
+  FsFile root, dir, file;
+  if (!root.open(ROOT, O_RDONLY)) return;
+  char dirName[64], fileName[80];
+  int fixed = 0, removed = 0;
+  while (dir.openNext(&root, O_RDONLY)) {
+    if (dir.isDir()) {
+      dir.getName(dirName, sizeof(dirName));
+      std::vector<String> tmps;
+      while (file.openNext(&dir, O_RDONLY)) {
+        file.getName(fileName, sizeof(fileName));
+        size_t n = strlen(fileName);
+        if (!file.isDir() && n > 4 && strcmp(fileName + n - 4, ".tmp") == 0) tmps.push_back(fileName);
+        file.close();
+      }
+      for (const String &t : tmps) {
+        String tmp = String(ROOT) + "/" + dirName + "/" + t, orig = tmp.substring(0, tmp.length() - 4);
+        if (sd.exists(orig.c_str())) {
+          if (sd.remove(tmp.c_str())) removed++;
+        } else if (sd.rename(tmp.c_str(), orig.c_str())) {
+          fixed++;
+        }
+      }
+    }
+    dir.close();
+  }
+  root.close();
+  if (fixed || removed)
+    LOGF("[SD] Nach Stromausfall repariert: %d Datei(en) wiederhergestellt, %d Rest(e) entfernt", fixed, removed);
+}
+
 void tryMount() {
   gLastMountTry = millis();
   if (!sd.begin(SdSpiConfig(gCs, DEDICATED_SPI, SD_SCK_MHZ(20), &SPI))) return;
@@ -141,6 +177,7 @@ void tryMount() {
   gSyslog.write("\n", 1);
   LOGF("[SD] Karte erkannt: %s, %.1f GB, %.1f GB frei", gStatus.fsType.c_str(), gStatus.cardBytes / 1e9,
        gStatus.freeBytes / 1e9);
+  recoverTmpFiles();
 }
 
 void writeSyslog() {

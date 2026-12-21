@@ -20,8 +20,9 @@
 #include "version.h"
 #include "wifi_manager.h"
 
-// web/index.html wird über board_build.embed_txtfiles in die Firmware gelinkt
-extern const char index_html_start[] asm("_binary_web_index_html_start");
+// web/index.html.gz (von tools/gzip_web.py erzeugt) wird über board_build.embed_files gelinkt
+extern const uint8_t index_gz_start[] asm("_binary_web_index_html_gz_start");
+extern const uint8_t index_gz_end[] asm("_binary_web_index_html_gz_end");
 
 namespace {
 WebServer server(80);
@@ -36,7 +37,8 @@ void sendJson(JsonDocument &doc, int code = 200) {
 
 void handleIndex() {
   server.sendHeader("Cache-Control", "no-cache");
-  server.send(200, "text/html; charset=utf-8", index_html_start);
+  server.sendHeader("Content-Encoding", "gzip");
+  server.send_P(200, "text/html; charset=utf-8", (const char *)index_gz_start, index_gz_end - index_gz_start);
 }
 
 void handleStatus() {
@@ -697,10 +699,9 @@ void handleSdPut() {
       for (int i = 2; i < 10 && SdLogger::exists(path) && SdLogger::firstLine(path) != header; i++)
         path = base + "_" + String(i) + ext;
       if (!SdLogger::exists(path)) text = header + "\n" + text;
-    } else if (!append) {
-      SdLogger::removeFile(path);
     }
-    if (!SdLogger::appendText(path, text)) err = "Schreiben auf die SD-Karte fehlgeschlagen.";
+    bool ok = append ? SdLogger::appendText(path, text) : SdLogger::replaceText(path, text);  // ersetzen über .tmp
+    if (!ok) err = "Schreiben auf die SD-Karte fehlgeschlagen.";
   }
   out["ok"] = err.isEmpty();
   if (err.isEmpty()) out["path"] = path;

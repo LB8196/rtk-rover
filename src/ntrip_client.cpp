@@ -6,6 +6,8 @@
 
 #include "gnss.h"
 
+#include <atomic>
+
 namespace {
 using NtripClient::State;
 
@@ -27,10 +29,20 @@ enum class ChunkPhase { Size, SizeLf, Data, DataCr, DataLf };
 ChunkPhase gChunkPhase = ChunkPhase::Size;
 uint32_t gChunkRemaining = 0;
 
-constexpr uint32_t BACKOFF_MIN = 5000;
-constexpr uint32_t BACKOFF_MAX = 60000;
+constexpr uint32_t BACKOFF_MIN = 3000;
+constexpr uint32_t BACKOFF_MAX = 30000;
 constexpr uint32_t CONNECT_TIMEOUT_MS = 10000;
-constexpr uint32_t DATA_TIMEOUT_MS = 30000;
+constexpr uint32_t DATA_TIMEOUT_MS = 10000;  // SAPOS sendet jede Sekunde, 10 s Stille = Verbindung tot
+
+// Der Verbindungsaufbau (DNS, TCP, Login) kann bis zu 20 s dauern. Er läuft deshalb in einem
+// eigenen Task auf Kern 0, damit loop() den Empfänger in der Zeit weiter ausliest (sonst
+// läuft der UART-Puffer über und NMEA/Rohdaten bekommen Lücken). Während der Task läuft,
+// fasst loop() gClient nicht an; das Ergebnis holt es über gConnResult ab.
+std::atomic<int> gConnResult{0};    // 0 = läuft/kein Auftrag, 1 = verbunden, -1 = Fehler
+std::atomic<bool> gConnBusy{false};
+String gConnRequest;                // vom Hauptprogramm vorbereitet (enthält ggf. GGA)
+String gConnError;                  // vom Task gesetzt, gelesen erst nach gConnResult != 0
+bool gConnChunked = false;
 constexpr uint32_t GGA_MAX_AGE_MS = 5000;
 
 void setState(State s) {
@@ -75,18 +87,48 @@ bool readLine(String &line, uint32_t deadline) {
   return false;
 }
 
+void connectTask(void *) {
+  auto done = [](int res, const char *err) {
+    gConnError = err ? err : "";
+    gConnResult = res;
+    gConnBusy = false;
+    vTaskDelete(nullptr);
+  };
+  gClient.setTimeout(CONNECT_TIMEOUT_MS / 1000);
+  if (!gClient.connect(gCfg.host.c_str(), gCfg.port, CONNECT_TIMEOUT_MS)) return done(-1, "TCP-Verbindung fehlgeschlagen");
+  gClient.setNoDelay(true);
+  gClient.print(gConnRequest);
+
+  uint32_t deadline = millis() + CONNECT_TIMEOUT_MS;
+  String line;
+  if (!readLine(line, deadline)) return done(-1, "Keine Antwort vom Caster");
+  bool ok = line.startsWith("ICY 200") || line.startsWith("HTTP/1.1 200") || line.startsWith("HTTP/1.0 200");
+  if (!ok) {
+    static String msg;
+    if (line.indexOf("401") >= 0) msg = "Login abgelehnt (401), Benutzer/Passwort pruefen";
+    else if (line.startsWith("SOURCETABLE")) msg = "Mountpoint unbekannt (Sourcetable erhalten)";
+    else msg = "Caster-Antwort: " + line;
+    return done(-1, msg.c_str());
+  }
+  gConnChunked = false;
+  if (!line.startsWith("ICY")) {  // HTTP: Header bis Leerzeile lesen
+    while (true) {
+      if (!readLine(line, deadline)) return done(-1, "Header unvollstaendig");
+      if (line.isEmpty()) break;
+      String lower = line;
+      lower.toLowerCase();
+      if (lower.startsWith("transfer-encoding:") && lower.indexOf("chunked") >= 0) gConnChunked = true;
+    }
+  }
+  done(1, nullptr);
+}
+
+// Startet den Verbindungsaufbau im Hintergrund. Die Anfrage (mit GGA) wird hier im
+// Hauptprogramm gebaut, weil Gnss nicht threadsicher ist.
 void connectCaster() {
   setState(State::Connecting);
   LOGF("[NTRIP] Verbinde mit %s:%u/%s (v%u) ...", gCfg.host.c_str(), gCfg.port,
                 gCfg.mountpoint.c_str(), gCfg.version);
-
-  gClient.setTimeout(CONNECT_TIMEOUT_MS / 1000);
-  if (!gClient.connect(gCfg.host.c_str(), gCfg.port, CONNECT_TIMEOUT_MS)) {
-    fail("TCP-Verbindung fehlgeschlagen");
-    return;
-  }
-  gClient.setNoDelay(true);
-
   String auth = base64::encode(gCfg.user + ":" + gCfg.password);
   String req;
   req.reserve(320);
@@ -95,47 +137,36 @@ void connectCaster() {
   if (gCfg.version == 2) req += "Ntrip-Version: Ntrip/2.0\r\n";
   req += "User-Agent: NTRIP RTK-Rover/0.2\r\n";
   req += "Authorization: Basic " + auth + "\r\n";
-  if (gCfg.version == 2) {
-    // v2 erlaubt die Startposition im Header, VRS-Caster brauchen sie
+  if (gCfg.version == 2 && positionAvailable()) {  // v2 erlaubt die Startposition im Header, VRS braucht sie
     String gga = Gnss::lastGgaSentence();
     gga.trim();
-    if (positionAvailable()) req += "Ntrip-GGA: " + gga + "\r\n";
+    req += "Ntrip-GGA: " + gga + "\r\n";
   }
   req += "Connection: close\r\n\r\n";
-  gClient.print(req);
+  gConnRequest = req;
+  gConnResult = 0;
+  gConnBusy = true;
+  if (xTaskCreatePinnedToCore(connectTask, "ntrip", 6144, nullptr, 1, nullptr, 0) != pdPASS) {
+    gConnBusy = false;
+    fail("Task fuer den Verbindungsaufbau nicht gestartet");
+  }
+}
 
-  // Antwort auswerten
-  uint32_t deadline = millis() + CONNECT_TIMEOUT_MS;
-  String line;
-  if (!readLine(line, deadline)) {
-    fail("Keine Antwort vom Caster");
+// Ergebnis des Hintergrund-Verbindungsaufbaus übernehmen (nur im Hauptprogramm).
+void connectFinished() {
+  int res = gConnResult.exchange(0);
+  gConnRequest = String();
+  if (gState != State::Connecting) {  // inzwischen abgeschaltet oder WLAN weg
+    gClient.stop();
     return;
   }
-
-  bool ok = line.startsWith("ICY 200") || line.startsWith("HTTP/1.1 200") || line.startsWith("HTTP/1.0 200");
-  if (!ok) {
-    if (line.indexOf("401") >= 0) fail("Login abgelehnt (401), Benutzer/Passwort pruefen");
-    else if (line.startsWith("SOURCETABLE")) fail("Mountpoint unbekannt (Sourcetable erhalten)");
-    else fail("Caster-Antwort: " + line);
+  if (res < 0) {
+    fail(gConnError);
     return;
   }
-
-  gChunked = false;
-  if (!line.startsWith("ICY")) {  // HTTP: Header bis Leerzeile lesen
-    while (true) {
-      if (!readLine(line, deadline)) {
-        fail("Header unvollstaendig");
-        return;
-      }
-      if (line.isEmpty()) break;
-      String lower = line;
-      lower.toLowerCase();
-      if (lower.startsWith("transfer-encoding:") && lower.indexOf("chunked") >= 0) gChunked = true;
-    }
-  }
+  gChunked = gConnChunked;
   gChunkPhase = ChunkPhase::Size;
   gChunkRemaining = 0;
-
   LOGF("[NTRIP] Verbunden%s, empfange RTCM", gChunked ? " (chunked)" : "");
   gBackoffMs = BACKOFF_MIN;
   gLastData = millis();
@@ -207,7 +238,7 @@ void begin(const Settings &s) {
 void setEnabled(bool on) {
   if (!on) {
     if (gState == State::Off) return;
-    gClient.stop();
+    if (!gConnBusy) gClient.stop();  // sonst schließt connectFinished() die Verbindung
     if (gState != State::Disabled) LOGF("[NTRIP] Modus Nur GNSS: Verbindung zu %s getrennt", gCfg.host.c_str());
     if (gState != State::Disabled) setState(State::Off);
     return;
@@ -221,7 +252,12 @@ void setEnabled(bool on) {
 bool enabled() { return gState != State::Disabled && gState != State::Off; }
 
 void loop(bool wifiUp) {
+  if (!gConnBusy && gConnResult != 0) connectFinished();
   if (gState == State::Disabled || gState == State::Off) return;
+  if (gConnBusy) {  // Verbindungsaufbau läuft im Hintergrund
+    if (!wifiUp) setState(State::WaitWifi);
+    return;
+  }
 
   if (!wifiUp && gState != State::WaitWifi) {
     gClient.stop();
@@ -232,7 +268,10 @@ void loop(bool wifiUp) {
 
   switch (gState) {
     case State::WaitWifi:
-      if (wifiUp) setState(State::WaitPosition);
+      if (wifiUp) {
+        gBackoffMs = BACKOFF_MIN;  // Netz wieder da: sofort neu versuchen, nicht die alte Wartezeit abwarten
+        setState(State::WaitPosition);
+      }
       break;
 
     case State::WaitPosition:
@@ -262,7 +301,7 @@ void loop(bool wifiUp) {
         gLastData = millis();
       }
       if (millis() - gLastData > DATA_TIMEOUT_MS) {
-        fail("Keine Daten seit 30 s");
+        fail("Keine Daten seit 10 s");
         break;
       }
       if (gCfg.ggaIntervalMs > 0 && millis() - gLastGgaSent > gCfg.ggaIntervalMs) sendGga();

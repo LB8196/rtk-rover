@@ -8,3 +8,4 @@
 include/secrets.h
 UEBERGABE.md
 __pycache__/
+web/index.html.gz
