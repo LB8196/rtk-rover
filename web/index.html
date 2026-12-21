@@ -542,9 +542,8 @@ $('msSave').onclick=async()=>{if(!msPts.length)return msg('Keine Punkte zum Spei
  if(c==='poly'&&MP.length>=2)F.push({type:'Feature',properties:props,geometry:{type:'LineString',coordinates:MP.map(co3)}});
  const gj=JSON.stringify({type:'FeatureCollection',name,crs:{type:'name',properties:{name:'urn:ogc:def:crs:EPSG::25832'}},features:F});
  const csv='nr,code,zeit,ost,nord,hoehe_nhn,hoehe_ell,loesung,dauer_s,streuung_lage_cm,methode,qualitaet\n'+msPts.map(p=>['P'+p.nr,csvf(p.code),csvf(p.t),f3(p.e),f3(p.n),f3(p.h),f3(p.he),fixTxt[p.fix]||p.fix,p.sec,f1(p.sd),csvf(p.m||''),csvf(p.q||'')].join(',')).join('\n')+'\n';
- const txt='RTK-Rover · Messen\r\nGespeichert: '+d.toLocaleString('de-DE')+'\r\nBerechnung: '+title+'\r\n\r\n'+msRes.rows.map(([a,b])=>a+': '+b).join('\r\n')+(msRes.warn?'\r\n\r\nHinweis: '+msRes.warn:'')+'\r\n\r\n'+msPts.length+' Punkte, Koordinaten in ETRS89/UTM32 (EPSG:25832), siehe '+name+'_punkte.csv und '+name+'.geojson\r\n';
- try{const rs=[await sdPut('Messen/'+name+'.geojson',gj,'replace'),await sdPut('Messen/'+name+'_punkte.csv',csv,'replace'),await sdPut('Messen/'+name+'_ergebnis.txt',txt,'replace')];
-  const bad=rs.find(r=>!r.ok);msg(bad?'Fehler: '+bad.error:'Gespeichert in RTK/Messen: '+name+'.geojson, _punkte.csv, _ergebnis.txt')}catch(e){msg('Fehler beim Speichern.')}};
+ try{const rs=[await sdPut('Messen/'+name+'.geojson',gj,'replace'),await sdPut('Messen/'+name+'_punkte.csv',csv,'replace')];
+  const bad=rs.find(r=>!r.ok);msg(bad?'Fehler: '+bad.error:'Gespeichert in RTK/Messen: '+name+'.geojson und '+name+'_punkte.csv')}catch(e){msg('Fehler beim Speichern.')}};
 {const v=localStorage.getItem('msSeconds');if(v!==null)$('msSeconds').value=v;$('msSeconds').onchange=()=>localStorage.setItem('msSeconds',$('msSeconds').value);const c=localStorage.getItem('msCalc');if(c&&MSC[c])$('msCalc').value=c}
 stSetMode(localStorage.getItem('stMode')||'pt');msRenderList();msBuildInputs();msCompute();
 let fwTimer=0;const mb=b=>de(b/1048576,2)+' MB';
