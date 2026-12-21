@@ -580,6 +580,7 @@ void handleSurveyAction(int action) {
     if (in["note"].is<const char *>()) e.setNote = true, e.note = in["note"].as<String>();
     if (in["methode"].is<const char *>()) e.setMethode = true, e.methode = in["methode"].as<String>();
     if (in["pole"].is<float>()) e.setPole = true, e.pole = in["pole"].as<float>();
+    if (in["korr"].is<float>()) e.setKorr = true, e.korr = in["korr"].as<float>();
     ok = Survey::editPoint(in["folder"] | "", in["row"] | 0, in["time"] | "", in["action"] | "", e, err);
   } else Survey::cancel();
   out["ok"] = ok;

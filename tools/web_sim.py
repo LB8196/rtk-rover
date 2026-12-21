@@ -129,7 +129,7 @@ def stake_files():
 
 SURVEY_HEADER = ("punkt,code,zeit,ostwert_utm32,nordwert_utm32,hoehe_nhn,hoehe_ell,breite,laenge,loesung,dauer_s,"
                  "epochen,streuung_lage_cm,streuung_hoehe_cm,satelliten,hdop,pdop,vdop,korrekturalter_s,stab_m,"
-                 "start_utc,ende_utc,methode,qualitaet,bemerkung,status")
+                 "start_utc,ende_utc,methode,qualitaet,bemerkung,status,hoehenkorr_m")
 FIX_CODE = {4: "RTK FIX", 5: "RTK FLOAT", 2: "DGNSS", 1: "GNSS", 0: "keine"}
 
 
@@ -199,7 +199,7 @@ def survey_row(p):
                      n(p.get("sdPos", 0), 1), n(p.get("sdH", 0), 1), str(p.get("sats", 0)), n(p.get("hdop", 0), 2),
                      n(p.get("pdop"), 2), n(p.get("vdop"), 2), n(p.get("age", 0), 1), n(p.get("pole", 0), 3),
                      p.get("tStart", ""), p.get("tEnd", ""), csv_clean(p.get("methode", "")),
-                     csv_clean(p.get("qual", "")), csv_clean(p.get("note", "")), ""]) + "\n"
+                     csv_clean(p.get("qual", "")), csv_clean(p.get("note", "")), "", ""]) + "\n"
 
 
 def survey_write(p):
@@ -258,6 +258,16 @@ def survey_edit(data):
                     if f[c]:
                         setf(hc, f"{float(f[c]) + old - new:.3f}")
                 setf("stab_m", f"{new:.3f}")
+        if "korr" in data:
+            ck = hdr.index("hoehenkorr_m")
+            old = float(f[ck] or 0)
+            new = min(100.0, max(-100.0, float(data["korr"])))
+            if abs(old - new) > 0.0005:
+                for hc in ("hoehe_nhn", "hoehe_ell"):
+                    c = hdr.index(hc)
+                    if f[c]:
+                        setf(hc, f"{float(f[c]) + new - old:.3f}")
+                setf("hoehenkorr_m", "" if abs(new) < 0.0005 else f"{new:.3f}")
     elif act == "delete":
         setf("status", "geloescht")
     elif act == "restore":

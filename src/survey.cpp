@@ -15,7 +15,7 @@ namespace {
 constexpr const char *HEADER =
     "punkt,code,zeit,ostwert_utm32,nordwert_utm32,hoehe_nhn,hoehe_ell,breite,laenge,loesung,dauer_s,epochen,"
     "streuung_lage_cm,streuung_hoehe_cm,satelliten,hdop,pdop,vdop,korrekturalter_s,stab_m,start_utc,ende_utc,"
-    "methode,qualitaet,bemerkung,status";
+    "methode,qualitaet,bemerkung,status,hoehenkorr_m";
 constexpr const char *LOG_FILE = "aenderungen.csv";
 
 bool gActive = false;
@@ -77,7 +77,7 @@ String rowFor(const Point &p) {
        String(p.seconds) + "," + String(p.epochs) + "," + num(p.sdPos * 100, 1) + "," + num(p.sdH * 100, 1) + "," +
        String(p.sats) + "," + num(p.hdop, 2) + "," + num(p.pdop, 2) + "," + num(p.vdop, 2) + "," +
        num(p.diffAge, 1) + "," + num(p.pole, 3) + "," + p.tStart + "," + p.tEnd + "," + csvField(p.methode) + "," +
-       csvField(p.qual) + "," + csvField(p.note) + ",\n";
+       csvField(p.qual) + "," + csvField(p.note) + ",,\n";
   return r;
 }
 
@@ -497,6 +497,19 @@ bool editPoint(const String &folder, int row, const String &time, const String &
           if (!f[c].isEmpty()) setField(hc, String(f[c].toDouble() + d, 3));
         }
         setField("stab_m", String(newPole, 3));
+      }
+    }
+    if (e.setKorr) {  // Höhenkorrektur, z. B. -1.20 m, wenn der Stab auf einem Zaunpfosten stand
+      int cK = findCol(hdr, "hoehenkorr_m");
+      float oldK = f[cK].isEmpty() ? 0 : f[cK].toFloat();
+      float newK = constrain(e.korr, -100.0f, 100.0f);
+      if (fabsf(oldK - newK) > 0.0005f) {
+        double d = (double)newK - oldK;
+        for (const char *hc : {"hoehe_nhn", "hoehe_ell"}) {
+          int c = findCol(hdr, hc);
+          if (!f[c].isEmpty()) setField(hc, String(f[c].toDouble() + d, 3));
+        }
+        setField("hoehenkorr_m", fabsf(newK) < 0.0005f ? String() : String(newK, 3));
       }
     }
   } else if (action == "delete") {

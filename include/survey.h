@@ -59,9 +59,10 @@ bool addPoint(Point p, String &nrOut, String &err);
 // Bearbeiten einer Zeile in RTK/<folder>/punkte.csv. row = Datenzeile ab 1, time = Inhalt der
 // Spalte zeit zur Kontrolle. action: "set", "delete", "restore", "purge".
 struct Edit {
-  bool setNr = false, setCode = false, setNote = false, setPole = false, setMethode = false;
+  bool setNr = false, setCode = false, setNote = false, setPole = false, setMethode = false, setKorr = false;
   String nr, code, note, methode;
   float pole = 0;
+  float korr = 0;  // Höhenkorrektur in m (+/-), wird zu den Höhen addiert und in hoehenkorr_m vermerkt
 };
 bool editPoint(const String &folder, int row, const String &time, const String &action, const Edit &e,
                String &err);
