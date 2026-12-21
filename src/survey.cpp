@@ -17,6 +17,7 @@ constexpr const char *HEADER =
     "streuung_lage_cm,streuung_hoehe_cm,satelliten,hdop,pdop,vdop,korrekturalter_s,stab_m,start_utc,ende_utc,"
     "methode,qualitaet,bemerkung,status,hoehenkorr_m";
 constexpr const char *LOG_FILE = "aenderungen.csv";
+constexpr const char *GEOJSON_FILE = "punkte.geojson";
 
 bool gActive = false;
 String gFolder;
@@ -177,6 +178,88 @@ void splitCsv(const String &line, std::vector<String> &out) {
   }
 }
 
+// GeoJSON der Erhebung (punkte.geojson, EPSG:25832) aus punkte.csv erzeugen. Als gelöscht markierte
+// Punkte und Zeilen ohne Koordinaten fehlen. Wird beim Beenden und nach jeder Änderung an einer
+// beendeten Erhebung neu geschrieben.
+bool isTextCol(const String &h) {
+  static const char *const T[] = {"punkt", "code", "zeit", "loesung", "start_utc", "ende_utc",
+                                  "methode", "qualitaet", "bemerkung", "status"};
+  for (const char *t : T)
+    if (h == t) return true;
+  return false;
+}
+
+String jsonStr(const String &v) {
+  String o = "\"";
+  for (size_t i = 0; i < v.length(); i++) {
+    char c = v[i];
+    if (c == '"' || c == '\\') o += '\\';
+    if ((uint8_t)c >= 0x20) o += c;
+  }
+  return o + "\"";
+}
+
+bool isNumber(const String &v) {
+  if (v.isEmpty() || !(isdigit((uint8_t)v[0]) || v[0] == '-')) return false;  // kein nan/inf
+  char *end = nullptr;
+  strtod(v.c_str(), &end);
+  return end && *end == 0;
+}
+
+void splitCsv(const String &line, std::vector<String> &out);
+
+bool writeGeoJson(const String &folder) {
+  String text;
+  if (!SdLogger::readText(folder + "/" + FILE_NAME, text)) return false;
+  std::vector<String> hdr, f;
+  String out;
+  out.reserve(text.length() * 2 + 300);
+  out = "{\"type\":\"FeatureCollection\",\"name\":" + jsonStr(folder) +
+        ",\"crs\":{\"type\":\"name\",\"properties\":{\"name\":\"urn:ogc:def:crs:EPSG::25832\"}},\"features\":[";
+  int cE = -1, cN = -1, cH = -1, cHe = -1, cSt = -1, n = 0;
+  int from = 0;
+  bool first = true;
+  while (from < (int)text.length()) {
+    int nl = text.indexOf('\n', from);
+    if (nl < 0) nl = text.length();
+    String line = text.substring(from, nl);
+    from = nl + 1;
+    line.trim();
+    if (line.isEmpty()) continue;
+    if (first) {
+      splitCsv(line, hdr);
+      cE = findCol(hdr, "ostwert_utm32"), cN = findCol(hdr, "nordwert_utm32");
+      cH = findCol(hdr, "hoehe_nhn"), cHe = findCol(hdr, "hoehe_ell"), cSt = findCol(hdr, "status");
+      first = false;
+      if (cE < 0 || cN < 0) return false;
+      continue;
+    }
+    splitCsv(line, f);
+    while (f.size() < hdr.size()) f.push_back("");
+    if (!isNumber(f[cE]) || !isNumber(f[cN])) continue;
+    if (cSt >= 0 && f[cSt] == "geloescht") continue;
+    String props;
+    for (size_t i = 0; i < hdr.size(); i++) {
+      if ((int)i == cSt) continue;
+      if (i) props += ',';
+      props += jsonStr(hdr[i]) + ":";
+      if (isTextCol(hdr[i])) props += jsonStr(f[i]);
+      else props += isNumber(f[i]) ? f[i] : String("null");
+    }
+    String coord = f[cE] + "," + f[cN];
+    if (cH >= 0 && isNumber(f[cH])) coord += "," + f[cH];
+    else if (cHe >= 0 && isNumber(f[cHe])) coord += "," + f[cHe];
+    if (n++) out += ',';
+    out += "{\"type\":\"Feature\",\"properties\":{" + props + "},\"geometry\":{\"type\":\"Point\",\"coordinates\":[" +
+           coord + "]}}";
+  }
+  out += "]}\n";
+  text = String();
+  bool ok = SdLogger::replaceText(folder + "/" + GEOJSON_FILE, out);
+  LOGF("[Erhebung] %s: GeoJSON mit %d Punkten %s", folder.c_str(), n, ok ? "geschrieben" : "NICHT geschrieben");
+  return ok;
+}
+
 String joinCsv(const std::vector<String> &f) {
   String s;
   for (size_t i = 0; i < f.size(); i++) {
@@ -226,6 +309,7 @@ bool stop(String &err) {
   }
   gActive = false;
   LOGF("[Erhebung] beendet: %s, %u Punkte", gFolder.c_str(), (unsigned)gCount);
+  if (!writeGeoJson(gFolder)) err = "GeoJSON konnte nicht geschrieben werden.";  // Erhebung ist trotzdem beendet
   return true;
 }
 
@@ -564,6 +648,7 @@ bool editPoint(const String &folder, int row, const String &time, const String &
   SdLogger::appendText(logPath, entries);
   LOGF("[Erhebung] %s: Punkt %s (%s) bearbeitet: %s", folder.c_str(), nrOld.c_str(), action.c_str(),
        log.empty() ? "Spalten ergaenzt" : log[0].c_str());
+  if (!(gActive && folder == gFolder)) writeGeoJson(folder);  // beendete Erhebung: GeoJSON aktuell halten
   return true;
 }
 

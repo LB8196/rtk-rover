@@ -209,6 +209,37 @@ def survey_write(p):
     survey["count"] += 1
 
 
+TEXT_COLS = {"punkt", "code", "zeit", "loesung", "start_utc", "ende_utc", "methode", "qualitaet", "bemerkung", "status"}
+
+
+def write_geojson(folder):
+    lines = [l for l in store.get(folder + "/punkte.csv", "").split("\n") if l.strip()]
+    if not lines:
+        return
+    hdr = lines[0].split(",")
+    feats = []
+
+    def num(v):
+        try:
+            return float(v) if v else None
+        except ValueError:
+            return None
+    for l in lines[1:]:
+        f = l.split(",") + [""] * len(hdr)
+        o = dict(zip(hdr, f))
+        if o.get("status") == "geloescht" or num(o["ostwert_utm32"]) is None:
+            continue
+        props = {k: (o[k] if k in TEXT_COLS else num(o[k])) for k in hdr if k != "status"}
+        c = [num(o["ostwert_utm32"]), num(o["nordwert_utm32"])]
+        h = num(o.get("hoehe_nhn")) if num(o.get("hoehe_nhn")) is not None else num(o.get("hoehe_ell"))
+        if h is not None:
+            c.append(h)
+        feats.append({"type": "Feature", "properties": props, "geometry": {"type": "Point", "coordinates": c}})
+    sd_write(folder + "/punkte.geojson", json.dumps({"type": "FeatureCollection", "name": folder, "crs": {
+        "type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::25832"}}, "features": feats},
+        ensure_ascii=False) + "\n", False)
+
+
 def survey_edit(data):
     folder = data.get("folder", "")
     path = folder + "/punkte.csv"
@@ -296,6 +327,8 @@ def survey_edit(data):
     if lp not in store:
         txt = "zeit,zeile,punkt,feld,alt,neu\n" + txt
     sd_write(lp, txt, True)
+    if not (survey["active"] and folder == survey["folder"]):
+        write_geojson(folder)
     return ""
 
 
@@ -656,6 +689,7 @@ class Handler(BaseHTTPRequestHandler):
             if survey["pending"]:
                 return self.json({"ok": False, "error": "Erst über den Punkt außerhalb der Toleranz entscheiden."})
             survey["active"] = False
+            write_geojson(survey["folder"])
             self.json({"ok": True})
         elif url.path == "/api/survey/pending":
             data = json.loads(body or "{}")
