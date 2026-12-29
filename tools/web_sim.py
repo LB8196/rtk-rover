@@ -51,7 +51,8 @@ def apply_texts(items):
             res.update(status="mehrfach", anzahl=len(hits))
         else:
             for m in reversed(hits):
-                src = src[:m.start()] + m.group(1) + nv + m.group(2) + src[m.end():]
+                rep = nv.replace("&", "&amp;").replace("&amp;amp;", "&amp;") if src[m.start() - 1] == ">" else nv
+                src = src[:m.start()] + m.group(1) + rep + m.group(2) + src[m.end():]
             res["status"] = "ok"
             log(f"[Texte] {old!r} -> {new!r} ({len(hits)}x)")
         out.append(res)
