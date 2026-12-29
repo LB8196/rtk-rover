@@ -23,6 +23,44 @@ from urllib.parse import parse_qs, urlparse
 PORT = 8080
 HERE = os.path.dirname(os.path.abspath(__file__))
 INDEX = os.path.join(HERE, "..", "web", "index.html")
+EDITOR = os.path.join(HERE, "sim_editor.js")
+
+
+def apply_texts(items):
+    """Textbearbeitung: ersetzt ganze Texte (zwischen > und < bzw. in Anführungszeichen) in web/index.html."""
+    import html as _html
+    with open(INDEX, encoding="utf-8") as f:
+        src = f.read()
+    out = []
+    for it in items:
+        old, new, alle = str(it.get("alt", "")).strip(), str(it.get("neu", "")).strip(), bool(it.get("alle"))
+        res = {"alt": old, "neu": new}
+        if not old or not new or re.search(r"[\'\"`<>\\{}$]", new):
+            res["status"] = "ungueltig"
+            out.append(res)
+            continue
+        hits = []
+        for variant, nv in ((old, new), (_html.escape(old, quote=False), _html.escape(new, quote=False))):
+            pat = re.compile(r"(?<=[>'\"`])(\s*)" + re.escape(variant) + r"(\s*)(?=[<'\"`])")
+            hits = list(pat.finditer(src))
+            if hits:
+                break
+        if not hits:
+            res["status"] = "fehlt"
+        elif len(hits) > 1 and not alle:
+            res.update(status="mehrfach", anzahl=len(hits))
+        else:
+            for m in reversed(hits):
+                src = src[:m.start()] + m.group(1) + nv + m.group(2) + src[m.end():]
+            res["status"] = "ok"
+            log(f"[Texte] {old!r} -> {new!r} ({len(hits)}x)")
+        out.append(res)
+    with open(INDEX, "w", encoding="utf-8", newline="\n") as f:
+        f.write(src)
+    with open(os.path.join(HERE, "..", "web", "textaenderungen.log"), "a", encoding="utf-8") as f:
+        for r_ in out:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{r_['status']}\t{r_['alt']}\t->\t{r_['neu']}\n")
+    return out
 START = time.time()
 
 FIX_TEXT = {0: "kein Fix", 1: "GPS (autonom)", 2: "DGPS", 4: "RTK FIX", 5: "RTK FLOAT"}
@@ -532,7 +570,7 @@ SIM_PAGE = """<!doctype html><html lang=de><meta charset=utf-8><meta name=viewpo
 <title>Simulator</title><style>body{font:15px system-ui;background:#101815;color:#e9f2ec;max-width:520px;margin:auto;padding:16px}
 a,button{color:#a6e873}button{font:inherit;background:#17231e;border:1px solid #42554a;border-radius:8px;padding:9px 12px;margin:3px;color:#e9f2ec;cursor:pointer}
 button.on{background:#a6e873;color:#152216}h2{font-size:15px;margin:18px 0 6px}</style>
-<h1>Simulator-Steuerung</h1><p>Hier stellst du ein, was der simulierte Rover meldet. Die Weboberfläche: <a href="/" target="_blank">öffnen</a></p>
+<h1>Simulator-Steuerung</h1><p>Hier stellst du ein, was der simulierte Rover meldet. Die Weboberfläche: <a href="/" target="_blank">öffnen</a> · <a href="/?bearbeiten" target="_blank">Texte bearbeiten</a></p>
 <div id=c></div><script>
 const groups={scenario:[['fix','RTK Fix'],['float','RTK Float'],['single','GNSS Single'],['none','Kein Fix']],wifi:[[true,'WLAN verbunden'],[false,'WLAN weg']],
 switch:[[1,'Schalter zu (RTK)'],[0,'Schalter offen (GNSS)']],receiver:[[true,'LG290P sendet'],[false,'LG290P stumm']],sdcard:[[true,'SD-Karte steckt'],[false,'keine SD-Karte']],ble:[[0,'0 BLE'],[1,'1 BLE']],tcp:[[0,'0 TCP'],[1,'1 TCP']],age:[[0,'Korrekturen normal'],[7,'Korrekturalter 7 s'],[15,'Korrekturalter 15 s']],spread:[[0.4,'Streuung 0,4 cm'],[3,'Streuung 3 cm']]};
@@ -576,7 +614,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/":
             with open(INDEX, encoding="utf-8") as f:  # bei jedem Aufruf neu lesen
-                self.send(200, f.read(), "text/html; charset=utf-8")
+                page = f.read()
+            if "bearbeiten" in urlparse(self.path).query:  # Textbearbeitung einblenden
+                page = page.replace("</body>", '<script src="/sim/editor.js"></script></body>')
+            self.send(200, page, "text/html; charset=utf-8")
+        elif path == "/sim/editor.js":
+            with open(EDITOR, encoding="utf-8") as f:
+                self.send(200, f.read(), "text/javascript; charset=utf-8")
         elif path == "/api/status":
             self.json(status())
         elif path == "/api/config":
@@ -722,6 +766,8 @@ class Handler(BaseHTTPRequestHandler):
             survey.update(measure_t=time.time(), code=(data.get("code") or "")[:40], error="",
                           seconds=max(1, min(600, int(data.get("seconds") or 10))))
             self.json({"ok": True})
+        elif url.path == "/sim/texte":
+            self.json({"ergebnis": apply_texts(json.loads(body or "[]"))})
         elif url.path == "/sim/walk":
             q = parse_qs(url.query)
             walk["e"] = float(q.get("e", ["0"])[0])
